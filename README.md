@@ -1,4 +1,4 @@
-# Kurumsal Harcama Yönetim Sistemi — İzometri Bilişim Case Study (.NET 10)
+# Kurumsal Harcama Yönetim Sistemi (.NET 10)
 
 Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Design (DDD)**, **CQRS (MediatR)**, **Vertical Slice Architecture (VSA)** ve **Transactional Outbox Pattern** prensipleriyle **.NET 10** üzerinde geliştirilmiş mikroservis tabanlı **Kurumsal Harcama Yönetim Sistemi**.
 
