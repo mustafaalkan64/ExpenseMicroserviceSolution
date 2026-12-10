@@ -42,16 +42,7 @@ public static class KeycloakClaimsMapper
             .Select(c => c.Value)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Direct "roles" claim mapped by Keycloak oidc-usermodel-realm-role-mapper
-        foreach (var roleClaim in identity.FindAll("roles").ToList())
-        {
-            if (!string.IsNullOrWhiteSpace(roleClaim.Value) && existingRoles.Add(roleClaim.Value))
-            {
-                identity.AddClaim(new Claim(ClaimTypes.Role, roleClaim.Value));
-            }
-        }
-
-        // 2. Fallback: standard Keycloak "realm_access": { "roles": [...] } JSON claim
+        // Standard OIDC Keycloak "realm_access": { "roles": [...] } JSON claim — map only static app roles
         var realmAccess = identity.FindFirst("realm_access")?.Value;
         if (!string.IsNullOrWhiteSpace(realmAccess))
         {
@@ -64,9 +55,12 @@ public static class KeycloakClaimsMapper
                     foreach (var role in rolesElement.EnumerateArray())
                     {
                         var roleName = role.GetString();
-                        if (!string.IsNullOrWhiteSpace(roleName) && existingRoles.Add(roleName))
+                        var matchedStaticRole = StaticRoles.All
+                            .FirstOrDefault(r => string.Equals(r, roleName, StringComparison.OrdinalIgnoreCase));
+
+                        if (matchedStaticRole is not null && existingRoles.Add(matchedStaticRole))
                         {
-                            identity.AddClaim(new Claim(ClaimTypes.Role, roleName));
+                            identity.AddClaim(new Claim(ClaimTypes.Role, matchedStaticRole));
                         }
                     }
                 }
@@ -77,7 +71,16 @@ public static class KeycloakClaimsMapper
             }
         }
 
-        // 3. Ensure ClaimTypes.Name and ClaimTypes.Email are populated from OIDC claims
+        // Ensure ClaimTypes.NameIdentifier, ClaimTypes.Name and ClaimTypes.Email are populated from standard OIDC claims
+        if (!identity.HasClaim(c => c.Type == ClaimTypes.NameIdentifier))
+        {
+            var sub = identity.FindFirst(CustomClaimTypes.Subject)?.Value;
+            if (!string.IsNullOrWhiteSpace(sub))
+            {
+                identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, sub));
+            }
+        }
+
         if (!identity.HasClaim(c => c.Type == ClaimTypes.Name))
         {
             var name = identity.FindFirst("name")?.Value

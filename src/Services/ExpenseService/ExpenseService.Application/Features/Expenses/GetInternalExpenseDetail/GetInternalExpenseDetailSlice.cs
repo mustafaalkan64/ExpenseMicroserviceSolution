@@ -16,8 +16,7 @@ public sealed record GetInternalExpenseDetailQuery(Guid ExpenseId, Guid TenantId
 
 public sealed class GetInternalExpenseDetailQueryHandler(
     ITenantContext tenantContext,
-    IExpenseRepository expenseRepository,
-    IUserRepository userRepository)
+    IExpenseRepository expenseRepository)
     : IRequestHandler<GetInternalExpenseDetailQuery, Result<InternalExpenseDetailDto>>
 {
     public async Task<Result<InternalExpenseDetailDto>> Handle(
@@ -35,14 +34,12 @@ public sealed class GetInternalExpenseDetailQueryHandler(
         if (expense is null)
             return Error.NotFound("ExpenseRequest", request.ExpenseId);
 
-        var requester = await userRepository.GetByIdAsync(expense.RequestedByUserId, cancellationToken);
-
         return new InternalExpenseDetailDto(
             expense.Id,
             expense.TenantId,
             expense.RequestedByUserId,
-            requester?.FullName ?? "Personel",
-            requester?.Email.Value ?? string.Empty,
+            expense.RequestedByFullName,
+            expense.RequestedByEmail,
             expense.Category.ToString(),
             expense.Money.Amount,
             expense.Money.Currency.ToString(),

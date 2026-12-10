@@ -162,7 +162,7 @@ public sealed class TestAuthHandler(
 
         var claims = new List<Claim>
         {
-            new(CustomClaimTypes.UserId, userIdValues.First()!),
+            new(CustomClaimTypes.Subject, userIdValues.First()!),
             new(ClaimTypes.NameIdentifier, userIdValues.First()!)
         };
 
@@ -195,34 +195,88 @@ public sealed class TestAuthHandler(
 
 public sealed class FakeIdentityProviderService : IIdentityProviderService
 {
+    private sealed class FakeKeycloakUser
+    {
+        public Guid Id { get; init; }
+        public Guid TenantId { get; init; }
+        public string TenantCode { get; init; } = string.Empty;
+        public string Username => $"{TenantCode.ToLowerInvariant()}:{Email.ToLowerInvariant()}";
+        public string FullName { get; init; } = string.Empty;
+        public string Email { get; init; } = string.Empty;
+        public string Password { get; set; } = SeedConstants.DefaultPassword;
+        public bool Enabled { get; set; } = true;
+        public DateTime? DeletedAtUtc { get; set; }
+        public Guid? DeletedByUserId { get; set; }
+        public IReadOnlyList<string> Roles { get; set; } = [];
+        public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
+
+        public IdentityUserInfo ToInfo() => new(Id, TenantId, FullName, Email, Enabled, Roles, CreatedAt);
+    }
+
+    private readonly List<FakeKeycloakUser> _users = [];
     public List<string> CreatedUsernames { get; } = [];
-    public List<(string Username, IReadOnlyCollection<string> Roles)> RoleUpdates { get; } = [];
-    public List<string> DisabledUsernames { get; } = [];
+    public List<(Guid UserId, IReadOnlyCollection<string> Roles)> RoleUpdates { get; } = [];
+    public List<(Guid UserId, Guid? DeletedBy)> DisabledUsers { get; } = [];
 
-    private readonly Dictionary<string, string> _passwords = new(StringComparer.OrdinalIgnoreCase);
+    public FakeIdentityProviderService()
+    {
+        // Seed deterministic users matching docker/keycloak/izometri-realm.json
+        _users.AddRange(
+        [
+            new FakeKeycloakUser { Id = SeedConstants.AcmeAdminUserId, TenantId = SeedConstants.AcmeTenantId, TenantCode = "ACME", FullName = "Ahmet Yılmaz (ACME Admin)", Email = "admin@acme.com", Roles = [StaticRoles.Admin] },
+            new FakeKeycloakUser { Id = SeedConstants.AcmeHrUserId, TenantId = SeedConstants.AcmeTenantId, TenantCode = "ACME", FullName = "Ayşe Demir (ACME HR)", Email = "hr@acme.com", Roles = [StaticRoles.HR] },
+            new FakeKeycloakUser { Id = SeedConstants.AcmePersonelUserId, TenantId = SeedConstants.AcmeTenantId, TenantCode = "ACME", FullName = "Mehmet Kaya (ACME Personel)", Email = "personel@acme.com", Roles = [StaticRoles.Personel] },
+            new FakeKeycloakUser { Id = SeedConstants.AcmeHrAdminUserId, TenantId = SeedConstants.AcmeTenantId, TenantCode = "ACME", FullName = "Zeynep Arslan (ACME HR+Admin)", Email = "hr.admin@acme.com", Roles = [StaticRoles.HR, StaticRoles.Admin] },
+            new FakeKeycloakUser { Id = SeedConstants.AcmeSharedEmailUserId, TenantId = SeedConstants.AcmeTenantId, TenantCode = "ACME", FullName = "Ortak Kullanıcı (ACME)", Email = "ortak@izometri.com", Roles = [StaticRoles.Personel] },
+            new FakeKeycloakUser { Id = SeedConstants.BetaAdminUserId, TenantId = SeedConstants.BetaTenantId, TenantCode = "BETA", FullName = "Can Öztürk (BETA Admin)", Email = "admin@beta.com", Roles = [StaticRoles.Admin] },
+            new FakeKeycloakUser { Id = SeedConstants.BetaHrUserId, TenantId = SeedConstants.BetaTenantId, TenantCode = "BETA", FullName = "Elif Şahin (BETA HR)", Email = "hr@beta.com", Roles = [StaticRoles.HR] },
+            new FakeKeycloakUser { Id = SeedConstants.BetaPersonelUserId, TenantId = SeedConstants.BetaTenantId, TenantCode = "BETA", FullName = "Burak Çelik (BETA Personel)", Email = "personel@beta.com", Roles = [StaticRoles.Personel] },
+            new FakeKeycloakUser { Id = SeedConstants.BetaSharedEmailUserId, TenantId = SeedConstants.BetaTenantId, TenantCode = "BETA", FullName = "Ortak Kullanıcı (BETA)", Email = "ortak@izometri.com", Roles = [StaticRoles.Personel] }
+        ]);
+    }
 
-    public Task<Result<IdentityTokenResponse>> LoginAsync(
+    public Task<Result<IdentityLoginResult>> LoginAsync(
         string tenantCode,
         string email,
         string password,
         CancellationToken cancellationToken = default)
     {
         var username = $"{tenantCode.Trim().ToLowerInvariant()}:{email.Trim().ToLowerInvariant()}";
-        if (DisabledUsernames.Contains(username, StringComparer.OrdinalIgnoreCase))
-            return Task.FromResult<Result<IdentityTokenResponse>>(
+        var user = _users.FirstOrDefault(u => u.Enabled && string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase));
+        if (user is null || user.Password != password)
+        {
+            return Task.FromResult<Result<IdentityLoginResult>>(
                 Error.Unauthorized("Geçersiz tenant kodu, e-posta veya şifre.", "invalid_credentials"));
+        }
 
-        var expectedPassword = _passwords.TryGetValue(username, out var custom) ? custom : SeedConstants.DefaultPassword;
-        if (password != expectedPassword)
-            return Task.FromResult<Result<IdentityTokenResponse>>(
-                Error.Unauthorized("Geçersiz tenant kodu, e-posta veya şifre.", "invalid_credentials"));
-
-        return Task.FromResult<Result<IdentityTokenResponse>>(
-            new IdentityTokenResponse($"fake-kc-token-{username}", $"fake-refresh-{username}", 7200, "Bearer"));
+        return Task.FromResult<Result<IdentityLoginResult>>(
+            new IdentityLoginResult(
+                $"fake-kc-token-{username}",
+                user.Id,
+                user.TenantId,
+                user.TenantCode,
+                user.FullName,
+                user.Email,
+                user.Roles,
+                $"fake-refresh-{username}",
+                7200,
+                "Bearer"));
     }
 
-    public Task<Result> CreateUserAsync(
-        Guid userId,
+    public Task<Result<IReadOnlyList<IdentityUserInfo>>> GetUsersByTenantAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<IdentityUserInfo> users = _users
+            .Where(u => u.Enabled && u.TenantId == tenantId)
+            .OrderBy(u => u.FullName, StringComparer.OrdinalIgnoreCase)
+            .Select(u => u.ToInfo())
+            .ToList();
+
+        return Task.FromResult(Result.Success(users));
+    }
+
+    public Task<Result<IdentityUserInfo>> CreateUserAsync(
         Guid tenantId,
         string tenantCode,
         string fullName,
@@ -231,30 +285,71 @@ public sealed class FakeIdentityProviderService : IIdentityProviderService
         IReadOnlyCollection<string> roles,
         CancellationToken cancellationToken = default)
     {
-        var username = $"{tenantCode.Trim().ToLowerInvariant()}:{email.Trim().ToLowerInvariant()}";
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        var normalizedTenantCode = tenantCode.Trim().ToUpperInvariant();
+        var username = $"{normalizedTenantCode.ToLowerInvariant()}:{normalizedEmail}";
+
+        if (_users.Any(u => string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Task.FromResult<Result<IdentityUserInfo>>(
+                Error.Conflict($"'{normalizedEmail}' e-posta adresi bu tenant içinde zaten kayıtlı.", "email_already_exists"));
+        }
+
+        var normalizedRoles = roles
+            .Select(r => StaticRoles.All.First(s => string.Equals(s, r, StringComparison.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var created = new FakeKeycloakUser
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            TenantCode = normalizedTenantCode,
+            FullName = fullName.Trim(),
+            Email = normalizedEmail,
+            Password = password,
+            Roles = normalizedRoles
+        };
+
+        _users.Add(created);
         CreatedUsernames.Add(username);
-        _passwords[username] = password;
-        return Task.FromResult(Result.Success());
+        return Task.FromResult(Result.Success(created.ToInfo()));
     }
 
-    public Task<Result> ReplaceUserRolesAsync(
-        string tenantCode,
-        string email,
+    public Task<Result<IdentityUserInfo>> ReplaceUserRolesAsync(
+        Guid userId,
+        Guid tenantId,
         IReadOnlyCollection<string> roles,
         CancellationToken cancellationToken = default)
     {
-        var username = $"{tenantCode.Trim().ToLowerInvariant()}:{email.Trim().ToLowerInvariant()}";
-        RoleUpdates.Add((username, roles));
-        return Task.FromResult(Result.Success());
+        var user = _users.FirstOrDefault(u => u.Id == userId && u.TenantId == tenantId && u.Enabled);
+        if (user is null)
+            return Task.FromResult<Result<IdentityUserInfo>>(Error.NotFound("User", userId));
+
+        user.Roles = roles
+            .Select(r => StaticRoles.All.First(s => string.Equals(s, r, StringComparison.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        RoleUpdates.Add((userId, user.Roles));
+        return Task.FromResult(Result.Success(user.ToInfo()));
     }
 
     public Task<Result> DisableUserAsync(
-        string tenantCode,
-        string email,
+        Guid userId,
+        Guid tenantId,
+        Guid? deletedByUserId,
+        DateTime deletedAtUtc,
         CancellationToken cancellationToken = default)
     {
-        var username = $"{tenantCode.Trim().ToLowerInvariant()}:{email.Trim().ToLowerInvariant()}";
-        DisabledUsernames.Add(username);
+        var user = _users.FirstOrDefault(u => u.Id == userId && u.TenantId == tenantId && u.Enabled);
+        if (user is null)
+            return Task.FromResult<Result>(Error.NotFound("User", userId));
+
+        user.Enabled = false;
+        user.DeletedAtUtc = deletedAtUtc;
+        user.DeletedByUserId = deletedByUserId;
+        DisabledUsers.Add((userId, deletedByUserId));
         return Task.FromResult(Result.Success());
     }
 }

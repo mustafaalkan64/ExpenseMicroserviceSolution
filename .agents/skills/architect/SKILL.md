@@ -46,23 +46,22 @@ Use this skill to preserve Clean Architecture, DDD richness, fail-closed Multi-T
 ## 3. Multi-Tenancy & Soft Delete Guardrails
 
 - **Tenant Scoping**:
-  - Tenant-bound tables (`users`, `user_roles`, `expense_requests`, `notifications`) inherit `TenantEntity` or `AggregateRoot`.
-  - Global tables (`tenants`, `roles`) inherit `GlobalAggregateRoot` (soft-deletable, not tenant-filtered).
+  - Tenant-bound tables (`expense_requests`, `notifications`) inherit `TenantEntity` or `AggregateRoot`.
+  - Global tables (`tenants`) inherit `GlobalAggregateRoot` (soft-deletable, not tenant-filtered).
+  - Users and static roles live exclusively in **Keycloak** (`izometri` realm); `expense_db` has no `users`, `roles`, or `user_roles` tables.
   - `BaseDbContext` automatically applies `e.TenantId == CurrentTenantId` (`tenantContext.TenantId ?? Guid.Empty`) and `!e.IsDeleted`.
-- **Uniqueness Constraints**:
-  - Always scope user/resource unique indexes by `TenantId` and exclude soft-deleted rows: `.HasFilter("\"IsDeleted\" = false")`.
 - **No Hard Deletes**:
   - Never call raw SQL `DELETE` or bypass `AuditAndSoftDeleteInterceptor`.
-  - Removing child join records (e.g., `User.ReplaceRoles`) MUST soft-delete removed entries.
+  - Deleting a user via `/api/users/{id}` disables the user in Keycloak (`enabled = false`) and records `deleted_at` / `deleted_by` attributes.
 
 ## 4. Security, Keycloak OAuth2/OIDC & Middleware Ordering
 
 - **Keycloak OIDC / RS256 Authentication (`TB-2`, `TR-10`):**
   - Both `ExpenseService` and `NotificationService` validate RS256 JWTs issued by Keycloak realm `izometri` (`docker/keycloak/izometri-realm.json`).
   - `ValidIssuers` accepts both internal (`Keycloak:Authority`, e.g., `http://keycloak:8080/realms/izometri`) and browser-facing (`Keycloak:PublicAuthority`, e.g., `http://localhost:8090/realms/izometri`) issuers.
-  - `KeycloakClaimsMapper.MapKeycloakClaims` maps `roles` and `realm_access.roles` to `ClaimTypes.Role` so `AdminOnly`, `HrOrAdmin`, and `AuthenticatedUser` policies work uniformly.
+  - Standard OIDC claims only (no duplicate `user_id` or root `roles` mappers): `sub` is the canonical `UserId`, and `KeycloakClaimsMapper.MapKeycloakClaims` maps only static app roles (`Admin`, `HR`, `Personel`) from `realm_access.roles` to `ClaimTypes.Role`.
   - Multi-tenant email uniqueness uses `duplicateEmailsAllowed: true` and tenant-prefixed Keycloak usernames (`{tenantCode}:{email}`, e.g., `acme:ortak@izometri.com`).
-  - `POST /api/auth/login` delegates to Keycloak Token Endpoint; `POST/PUT/DELETE /api/users` synchronizes with Keycloak Admin REST API via `IIdentityProviderService` (`KeycloakIdentityProviderService`).
+  - `POST /api/auth/login` delegates to Keycloak Token Endpoint; `GET/POST/PUT/DELETE /api/users` operate directly against Keycloak Admin REST API via `IIdentityProviderService` (`KeycloakIdentityProviderService`).
 
 Maintain exact middleware order in both `Program.cs` files:
 1. `CorrelationIdMiddleware` (must be first so every log and error carries `X-Correlation-Id`)

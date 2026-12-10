@@ -1,7 +1,6 @@
 using BuildingBlocks.Infrastructure.Persistence;
 using ExpenseService.Domain.Entities;
 using ExpenseService.Domain.Repositories;
-using ExpenseService.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
 
 namespace ExpenseService.Infrastructure.Persistence.Repositories;
@@ -11,58 +10,6 @@ public sealed class TenantRepository(ExpenseDbContext dbContext)
 {
     public async Task<Tenant?> GetByCodeAsync(string code, CancellationToken cancellationToken = default) =>
         await DbSet.FirstOrDefaultAsync(t => t.Code == code, cancellationToken);
-}
-
-public sealed class RoleRepository(ExpenseDbContext dbContext)
-    : GenericRepository<Role, ExpenseDbContext>(dbContext), IRoleRepository
-{
-    public async Task<IReadOnlyList<Role>> GetByNamesAsync(
-        IEnumerable<string> names,
-        CancellationToken cancellationToken = default)
-    {
-        var normalized = names.Select(n => n.Trim().ToLowerInvariant()).ToHashSet();
-        var roles = await DbSet.ToListAsync(cancellationToken);
-        return roles.Where(r => normalized.Contains(r.Name.ToLowerInvariant())).ToList();
-    }
-}
-
-public sealed class UserRepository(ExpenseDbContext dbContext)
-    : GenericRepository<User, ExpenseDbContext>(dbContext), IUserRepository
-{
-    public async Task<User?> GetByIdWithRolesAsync(Guid id, CancellationToken cancellationToken = default) =>
-        await DbSet
-            .Include(u => u.UserRoles)
-                .ThenInclude(ur => ur.Role)
-            .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-
-    public async Task<User?> GetByEmailForTenantAsync(
-        Guid tenantId,
-        string normalizedEmail,
-        CancellationToken cancellationToken = default)
-    {
-        var emailVo = EmailAddress.Create(normalizedEmail);
-        return await DbSet
-            .Include(u => u.UserRoles)
-                .ThenInclude(ur => ur.Role)
-            .FirstOrDefaultAsync(u => u.TenantId == tenantId && u.Email == emailVo, cancellationToken);
-    }
-
-    public async Task<bool> EmailExistsInTenantAsync(
-        Guid tenantId,
-        string normalizedEmail,
-        CancellationToken cancellationToken = default)
-    {
-        var emailVo = EmailAddress.Create(normalizedEmail);
-        return await DbSet.AnyAsync(u => u.TenantId == tenantId && u.Email == emailVo, cancellationToken);
-    }
-
-    public async Task<IReadOnlyList<User>> GetAllWithRolesAsync(CancellationToken cancellationToken = default) =>
-        await DbSet
-            .AsNoTracking()
-            .Include(u => u.UserRoles)
-                .ThenInclude(ur => ur.Role)
-            .OrderBy(u => u.FullName)
-            .ToListAsync(cancellationToken);
 }
 
 public sealed class ExpenseRepository(ExpenseDbContext dbContext)

@@ -11,7 +11,7 @@ public static class StaticRoles
 
 public static class CustomClaimTypes
 {
-    public const string UserId = "user_id";
+    public const string Subject = "sub";
     public const string TenantId = "tenant_id";
     public const string TenantCode = "tenant_code";
 }

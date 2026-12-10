@@ -42,8 +42,6 @@ public sealed class LoginCommandValidator : AbstractValidator<LoginCommand>
 
 public sealed class LoginCommandHandler(
     ITenantRepository tenantRepository,
-    IUserRepository userRepository,
-    ITenantContext tenantContext,
     IIdentityProviderService identityProviderService)
     : IRequestHandler<LoginCommand, Result<LoginResponse>>
 {
@@ -57,31 +55,27 @@ public sealed class LoginCommandHandler(
         if (tenant is null || !tenant.IsActive)
             return InvalidCredentialsError;
 
-        tenantContext.SetTenant(tenant.Id);
-
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
-        var user = await userRepository.GetByEmailForTenantAsync(tenant.Id, normalizedEmail, cancellationToken);
-        if (user is null || !user.IsActive)
-            return InvalidCredentialsError;
-
-        var tokenResult = await identityProviderService.LoginAsync(
+        var loginResult = await identityProviderService.LoginAsync(
             tenant.Code, normalizedEmail, request.Password, cancellationToken);
 
-        if (tokenResult.IsFailure)
-            return tokenResult.Error;
+        if (loginResult.IsFailure)
+            return loginResult.Error;
 
-        var roles = user.GetActiveRoleNames();
+        var identity = loginResult.Value;
+        if (identity.TenantId != tenant.Id)
+            return InvalidCredentialsError;
 
         return new LoginResponse(
-            tokenResult.Value.AccessToken,
-            user.Id,
+            identity.AccessToken,
+            identity.UserId,
             tenant.Id,
             tenant.Code,
-            user.FullName,
-            user.Email.Value,
-            roles,
-            tokenResult.Value.RefreshToken,
-            tokenResult.Value.ExpiresIn);
+            identity.FullName,
+            identity.Email,
+            identity.Roles,
+            identity.RefreshToken,
+            identity.ExpiresIn);
     }
 }
 

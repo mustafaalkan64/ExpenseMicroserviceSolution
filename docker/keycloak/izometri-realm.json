@@ -20,7 +20,7 @@
         "subComponents": {},
         "config": {
           "kc.user.profile.config": [
-            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"tenant_id\",\"displayName\":\"Tenant ID\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"tenant_code\",\"displayName\":\"Tenant Code\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"user_id\",\"displayName\":\"Domain User ID\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}],\"unmanagedAttributePolicy\":\"ENABLED\"}"
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"tenant_id\",\"displayName\":\"Tenant ID\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"tenant_code\",\"displayName\":\"Tenant Code\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}],\"unmanagedAttributePolicy\":\"ENABLED\"}"
           ]
         }
       }
@@ -94,34 +94,6 @@
           }
         },
         {
-          "name": "user_id",
-          "protocol": "openid-connect",
-          "protocolMapper": "oidc-usermodel-attribute-mapper",
-          "consentRequired": false,
-          "config": {
-            "user.attribute": "user_id",
-            "claim.name": "user_id",
-            "jsonType.label": "String",
-            "id.token.claim": "true",
-            "access.token.claim": "true",
-            "userinfo.token.claim": "true"
-          }
-        },
-        {
-          "name": "realm-roles-claim",
-          "protocol": "openid-connect",
-          "protocolMapper": "oidc-usermodel-realm-role-mapper",
-          "consentRequired": false,
-          "config": {
-            "multivalued": "true",
-            "claim.name": "roles",
-            "jsonType.label": "String",
-            "id.token.claim": "true",
-            "access.token.claim": "true",
-            "userinfo.token.claim": "true"
-          }
-        },
-        {
           "name": "api-audience",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
@@ -186,34 +158,6 @@
           }
         },
         {
-          "name": "user_id",
-          "protocol": "openid-connect",
-          "protocolMapper": "oidc-usermodel-attribute-mapper",
-          "consentRequired": false,
-          "config": {
-            "user.attribute": "user_id",
-            "claim.name": "user_id",
-            "jsonType.label": "String",
-            "id.token.claim": "true",
-            "access.token.claim": "true",
-            "userinfo.token.claim": "true"
-          }
-        },
-        {
-          "name": "realm-roles-claim",
-          "protocol": "openid-connect",
-          "protocolMapper": "oidc-usermodel-realm-role-mapper",
-          "consentRequired": false,
-          "config": {
-            "multivalued": "true",
-            "claim.name": "roles",
-            "jsonType.label": "String",
-            "id.token.claim": "true",
-            "access.token.claim": "true",
-            "userinfo.token.claim": "true"
-          }
-        },
-        {
           "name": "api-audience",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
@@ -243,6 +187,7 @@
       }
     },
     {
+      "id": "33333333-3333-3333-3333-333333333301",
       "username": "acme:admin@acme.com",
       "enabled": true,
       "emailVerified": true,
@@ -251,8 +196,7 @@
       "email": "admin@acme.com",
       "attributes": {
         "tenant_id": ["11111111-1111-1111-1111-111111111111"],
-        "tenant_code": ["ACME"],
-        "user_id": ["33333333-3333-3333-3333-333333333301"]
+        "tenant_code": ["ACME"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }
@@ -260,6 +204,7 @@
       "realmRoles": ["Admin"]
     },
     {
+      "id": "33333333-3333-3333-3333-333333333302",
       "username": "acme:hr@acme.com",
       "enabled": true,
       "emailVerified": true,
@@ -268,8 +213,7 @@
       "email": "hr@acme.com",
       "attributes": {
         "tenant_id": ["11111111-1111-1111-1111-111111111111"],
-        "tenant_code": ["ACME"],
-        "user_id": ["33333333-3333-3333-3333-333333333302"]
+        "tenant_code": ["ACME"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }
@@ -277,6 +221,7 @@
       "realmRoles": ["HR"]
     },
     {
+      "id": "33333333-3333-3333-3333-333333333303",
       "username": "acme:personel@acme.com",
       "enabled": true,
       "emailVerified": true,
@@ -285,8 +230,7 @@
       "email": "personel@acme.com",
       "attributes": {
         "tenant_id": ["11111111-1111-1111-1111-111111111111"],
-        "tenant_code": ["ACME"],
-        "user_id": ["33333333-3333-3333-3333-333333333303"]
+        "tenant_code": ["ACME"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }
@@ -294,6 +238,7 @@
       "realmRoles": ["Personel"]
     },
     {
+      "id": "33333333-3333-3333-3333-333333333304",
       "username": "acme:hr.admin@acme.com",
       "enabled": true,
       "emailVerified": true,
@@ -302,8 +247,7 @@
       "email": "hr.admin@acme.com",
       "attributes": {
         "tenant_id": ["11111111-1111-1111-1111-111111111111"],
-        "tenant_code": ["ACME"],
-        "user_id": ["33333333-3333-3333-3333-333333333304"]
+        "tenant_code": ["ACME"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }
@@ -311,6 +255,7 @@
       "realmRoles": ["HR", "Admin"]
     },
     {
+      "id": "33333333-3333-3333-3333-333333333305",
       "username": "acme:ortak@izometri.com",
       "enabled": true,
       "emailVerified": true,
@@ -319,8 +264,7 @@
       "email": "ortak@izometri.com",
       "attributes": {
         "tenant_id": ["11111111-1111-1111-1111-111111111111"],
-        "tenant_code": ["ACME"],
-        "user_id": ["33333333-3333-3333-3333-333333333305"]
+        "tenant_code": ["ACME"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }
@@ -328,6 +272,7 @@
       "realmRoles": ["Personel"]
     },
     {
+      "id": "44444444-4444-4444-4444-444444444401",
       "username": "beta:admin@beta.com",
       "enabled": true,
       "emailVerified": true,
@@ -336,8 +281,7 @@
       "email": "admin@beta.com",
       "attributes": {
         "tenant_id": ["22222222-2222-2222-2222-222222222222"],
-        "tenant_code": ["BETA"],
-        "user_id": ["44444444-4444-4444-4444-444444444401"]
+        "tenant_code": ["BETA"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }
@@ -345,6 +289,7 @@
       "realmRoles": ["Admin"]
     },
     {
+      "id": "44444444-4444-4444-4444-444444444402",
       "username": "beta:hr@beta.com",
       "enabled": true,
       "emailVerified": true,
@@ -353,8 +298,7 @@
       "email": "hr@beta.com",
       "attributes": {
         "tenant_id": ["22222222-2222-2222-2222-222222222222"],
-        "tenant_code": ["BETA"],
-        "user_id": ["44444444-4444-4444-4444-444444444402"]
+        "tenant_code": ["BETA"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }
@@ -362,6 +306,7 @@
       "realmRoles": ["HR"]
     },
     {
+      "id": "44444444-4444-4444-4444-444444444403",
       "username": "beta:personel@beta.com",
       "enabled": true,
       "emailVerified": true,
@@ -370,8 +315,7 @@
       "email": "personel@beta.com",
       "attributes": {
         "tenant_id": ["22222222-2222-2222-2222-222222222222"],
-        "tenant_code": ["BETA"],
-        "user_id": ["44444444-4444-4444-4444-444444444403"]
+        "tenant_code": ["BETA"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }
@@ -379,6 +323,7 @@
       "realmRoles": ["Personel"]
     },
     {
+      "id": "44444444-4444-4444-4444-444444444404",
       "username": "beta:ortak@izometri.com",
       "enabled": true,
       "emailVerified": true,
@@ -387,8 +332,7 @@
       "email": "ortak@izometri.com",
       "attributes": {
         "tenant_id": ["22222222-2222-2222-2222-222222222222"],
-        "tenant_code": ["BETA"],
-        "user_id": ["44444444-4444-4444-4444-444444444404"]
+        "tenant_code": ["BETA"]
       },
       "credentials": [
         { "type": "password", "value": "Password123!", "temporary": false }

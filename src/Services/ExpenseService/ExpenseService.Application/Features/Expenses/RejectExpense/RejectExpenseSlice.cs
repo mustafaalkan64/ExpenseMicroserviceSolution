@@ -34,7 +34,6 @@ public sealed class RejectExpenseCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
-    IUserRepository userRepository,
     IUnitOfWork unitOfWork)
     : IRequestHandler<RejectExpenseCommand, Result<ExpenseResponse>>
 {
@@ -51,14 +50,12 @@ public sealed class RejectExpenseCommandHandler(
         if (reasonResult.IsFailure)
             return reasonResult.Error;
 
-        var requester = await userRepository.GetByIdAsync(expense.RequestedByUserId, cancellationToken);
-
         var rejectResult = expense.Reject(
             actorUserId,
             currentUserService.Roles,
             reasonResult.Value,
-            requester?.FullName ?? "Personel",
-            requester?.Email.Value ?? string.Empty,
+            expense.RequestedByFullName,
+            expense.RequestedByEmail,
             dateTimeProvider.UtcNow);
 
         if (rejectResult.IsFailure)

@@ -1,7 +1,5 @@
-using BuildingBlocks.Application.Security;
 using ExpenseService.Domain.Entities;
 using ExpenseService.Domain.Enums;
-using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -13,11 +11,7 @@ public static class SeedConstants
     public static readonly Guid AcmeTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     public static readonly Guid BetaTenantId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
-    public static readonly Guid AdminRoleId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1");
-    public static readonly Guid HrRoleId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2");
-    public static readonly Guid PersonelRoleId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3");
-
-    // Deterministic user IDs matching Keycloak izometri-realm.json user_id attributes
+    // Deterministic Keycloak user IDs (sub) matching docker/keycloak/izometri-realm.json
     public static readonly Guid AcmeAdminUserId = Guid.Parse("33333333-3333-3333-3333-333333333301");
     public static readonly Guid AcmeHrUserId = Guid.Parse("33333333-3333-3333-3333-333333333302");
     public static readonly Guid AcmePersonelUserId = Guid.Parse("33333333-3333-3333-3333-333333333303");
@@ -34,7 +28,6 @@ public static class SeedConstants
 
 public sealed class ExpenseDbSeeder(
     ExpenseDbContext dbContext,
-    IPasswordHasher passwordHasher,
     ILogger<ExpenseDbSeeder> logger)
 {
     public async Task SeedAsync(CancellationToken cancellationToken = default)
@@ -47,81 +40,68 @@ public sealed class ExpenseDbSeeder(
 
         var now = DateTime.UtcNow;
 
-        // 1. Static Roles (shared across all tenants)
-        var adminRole = Role.Create(StaticRoles.Admin, "Tenant yönetici rolü", SeedConstants.AdminRoleId);
-        var hrRole = Role.Create(StaticRoles.HR, "İnsan kaynakları onay rolü", SeedConstants.HrRoleId);
-        var personelRole = Role.Create(StaticRoles.Personel, "Standart çalışan rolü", SeedConstants.PersonelRoleId);
-        dbContext.Roles.AddRange(adminRole, hrRole, personelRole);
-
-        // 2. Tenants
+        // 1. Tenants (users & static roles are managed exclusively in Keycloak)
         var acme = Tenant.Create("Acme Teknoloji A.Ş.", "ACME", SeedConstants.AcmeTenantId);
         var beta = Tenant.Create("Beta Lojistik A.Ş.", "BETA", SeedConstants.BetaTenantId);
         dbContext.Tenants.AddRange(acme, beta);
 
-        var hash = passwordHasher.Hash(SeedConstants.DefaultPassword);
+        // 2. Sample Expenses for ACME
+        const string acmePersonelName = "Mehmet Kaya (ACME Personel)";
+        const string acmePersonelEmail = "personel@acme.com";
 
-        // 3. ACME Users (IDs synced with Keycloak izometri-realm.json)
-        var acmeAdmin = User.Create(acme.Id, "Ahmet Yılmaz (ACME Admin)", EmailAddress.Create("admin@acme.com"), hash, [adminRole], SeedConstants.AcmeAdminUserId);
-        var acmeHr = User.Create(acme.Id, "Ayşe Demir (ACME HR)", EmailAddress.Create("hr@acme.com"), hash, [hrRole], SeedConstants.AcmeHrUserId);
-        var acmePersonel = User.Create(acme.Id, "Mehmet Kaya (ACME Personel)", EmailAddress.Create("personel@acme.com"), hash, [personelRole], SeedConstants.AcmePersonelUserId);
-        // Multi-role user (BR-2: a user can have multiple roles)
-        var acmeHrAdmin = User.Create(acme.Id, "Zeynep Arslan (ACME HR+Admin)", EmailAddress.Create("hr.admin@acme.com"), hash, [hrRole, adminRole], SeedConstants.AcmeHrAdminUserId);
-        // Same email in both ACME & BETA (demonstrates tenant-scoped email uniqueness)
-        var acmeSharedEmail = User.Create(acme.Id, "Ortak Kullanıcı (ACME)", EmailAddress.Create("ortak@izometri.com"), hash, [personelRole], SeedConstants.AcmeSharedEmailUserId);
-
-        // 4. BETA Users
-        var betaAdmin = User.Create(beta.Id, "Can Öztürk (BETA Admin)", EmailAddress.Create("admin@beta.com"), hash, [adminRole], SeedConstants.BetaAdminUserId);
-        var betaHr = User.Create(beta.Id, "Elif Şahin (BETA HR)", EmailAddress.Create("hr@beta.com"), hash, [hrRole], SeedConstants.BetaHrUserId);
-        var betaPersonel = User.Create(beta.Id, "Burak Çelik (BETA Personel)", EmailAddress.Create("personel@beta.com"), hash, [personelRole], SeedConstants.BetaPersonelUserId);
-        var betaSharedEmail = User.Create(beta.Id, "Ortak Kullanıcı (BETA)", EmailAddress.Create("ortak@izometri.com"), hash, [personelRole], SeedConstants.BetaSharedEmailUserId);
-
-        dbContext.Users.AddRange(
-            acmeAdmin, acmeHr, acmePersonel, acmeHrAdmin, acmeSharedEmail,
-            betaAdmin, betaHr, betaPersonel, betaSharedEmail);
-
-        // 5. Sample Expenses for ACME
         var acmeExpenseSmall = ExpenseRequest.Create(
             acme.Id,
-            acmePersonel.Id,
+            SeedConstants.AcmePersonelUserId,
             ExpenseCategory.Travel,
             Money.Create(2_500m, Currency.TRY),
             2_500m,
-            ExpenseDescription.Create("Ankara müşteri ziyareti hızlı tren ve şehir içi ulaşım masrafı."));
-        acmeExpenseSmall.Submit(acmePersonel.Id, acmePersonel.FullName, acmePersonel.Email.Value, now);
+            ExpenseDescription.Create("Ankara müşteri ziyareti hızlı tren ve şehir içi ulaşım masrafı."),
+            requestedByFullName: acmePersonelName,
+            requestedByEmail: acmePersonelEmail);
+        acmeExpenseSmall.Submit(SeedConstants.AcmePersonelUserId, acmePersonelName, acmePersonelEmail, now);
         acmeExpenseSmall.ClearDomainEvents(); // Seed data does not trigger live RabbitMQ events
 
         var acmeExpenseLarge = ExpenseRequest.Create(
             acme.Id,
-            acmePersonel.Id,
+            SeedConstants.AcmePersonelUserId,
             ExpenseCategory.Education,
             Money.Create(8_500m, Currency.TRY),
             8_500m,
-            ExpenseDescription.Create("Distributed Systems ve Microservices Architecture ileri düzey eğitim sertifikası."));
-        acmeExpenseLarge.Submit(acmePersonel.Id, acmePersonel.FullName, acmePersonel.Email.Value, now);
+            ExpenseDescription.Create("Distributed Systems ve Microservices Architecture ileri düzey eğitim sertifikası."),
+            requestedByFullName: acmePersonelName,
+            requestedByEmail: acmePersonelEmail);
+        acmeExpenseLarge.Submit(SeedConstants.AcmePersonelUserId, acmePersonelName, acmePersonelEmail, now);
         acmeExpenseLarge.ClearDomainEvents();
 
         var acmeExpenseDraft = ExpenseRequest.Create(
             acme.Id,
-            acmePersonel.Id,
+            SeedConstants.AcmePersonelUserId,
             ExpenseCategory.Supplies,
             Money.Create(1_200m, Currency.TRY),
             1_200m,
-            ExpenseDescription.Create("Ofis ergonomik klavye, fare ve monitör standı ekipman alımı."));
+            ExpenseDescription.Create("Ofis ergonomik klavye, fare ve monitör standı ekipman alımı."),
+            requestedByFullName: acmePersonelName,
+            requestedByEmail: acmePersonelEmail);
 
-        // 6. Sample Expense for BETA (to verify multi-tenant isolation)
+        // 3. Sample Expense for BETA (to verify multi-tenant isolation)
+        const string betaPersonelName = "Burak Çelik (BETA Personel)";
+        const string betaPersonelEmail = "personel@beta.com";
+
         var betaExpense = ExpenseRequest.Create(
             beta.Id,
-            betaPersonel.Id,
+            SeedConstants.BetaPersonelUserId,
             ExpenseCategory.Other,
             Money.Create(200m, Currency.EUR),
             7_600m,
-            ExpenseDescription.Create("Avrupa lojistik fuarı katılım bileti ve konaklama harcaması."));
-        betaExpense.Submit(betaPersonel.Id, betaPersonel.FullName, betaPersonel.Email.Value, now);
+            ExpenseDescription.Create("Avrupa lojistik fuarı katılım bileti ve konaklama harcaması."),
+            requestedByFullName: betaPersonelName,
+            requestedByEmail: betaPersonelEmail);
+        betaExpense.Submit(SeedConstants.BetaPersonelUserId, betaPersonelName, betaPersonelEmail, now);
         betaExpense.ClearDomainEvents();
 
         dbContext.ExpenseRequests.AddRange(acmeExpenseSmall, acmeExpenseLarge, acmeExpenseDraft, betaExpense);
 
         await dbContext.SaveChangesAsync(cancellationToken);
-        logger.LogInformation("ExpenseDb seed data inserted successfully (2 tenants, 3 roles, 9 users, 4 sample expenses).");
+        logger.LogInformation("ExpenseDb seed data inserted successfully (2 tenants, 4 sample expenses; users/roles managed in Keycloak).");
     }
 }

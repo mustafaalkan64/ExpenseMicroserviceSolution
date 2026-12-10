@@ -457,13 +457,12 @@ Tüm olaylar `IIntegrationEvent` (`EventId`, `OccurredOnUtc`, `TenantId`, `Corre
 
 ### `expense_db` (ExpenseService)
 
+> Kullanıcılar ve statik roller (`Admin`, `HR`, `Personel`) tamamen **Keycloak** (`izometri` realm) üzerinde yönetilir; `expense_db`'de `users`, `roles` veya `user_roles` tablosu tutulmaz.
+
 | Tablo | Açıklama | Önemli Kolonlar ve İndeksler |
 | --- | --- | --- |
 | `tenants` | Şirket (tenant) kayıtları | `Id`, `Name(200)`, `Code(50)`, `IsActive`, Audit + SoftDelete<br/>**Unique Index:** `(Code) WHERE "IsDeleted" = false` |
-| `roles` | Statik roller (`Admin`, `HR`, `Personel`) | `Id`, `Name(50)`, `Description(250)`, Audit + SoftDelete<br/>**Unique Index:** `(Name) WHERE "IsDeleted" = false` |
-| `users` | Tenant bazlı kullanıcılar | `Id`, `TenantId`, `FullName(150)`, `Email(256)`, `PasswordHash(512)`, `IsActive`, Audit + SoftDelete<br/>**Unique Index:** `(TenantId, Email) WHERE "IsDeleted" = false` |
-| `user_roles` | Kullanıcı-rol eşleşmeleri | `Id`, `TenantId`, `UserId`, `RoleId`, Audit + SoftDelete (`Restrict`)<br/>**Unique Index:** `(TenantId, UserId, RoleId) WHERE "IsDeleted" = false` |
-| `expense_requests` | Harcama talepleri ve onay geçmişi | `Id`, `TenantId`, `RequestedByUserId`, `Category`, `Amount(18,2)`, `Currency`, `AmountInTry(18,2)`, `Description(1000)`, `Status`, `ApprovalStage`, `HrApprovedBy/At`, `AdminApprovedBy/At`, `RejectedBy/At`, `RejectionReason(500)`, Audit + SoftDelete<br/>**Indexler:** `(TenantId, Status, Category, CreatedAt)`, `(TenantId, RequestedByUserId)` |
+| `expense_requests` | Harcama talepleri ve onay geçmişi | `Id`, `TenantId`, `RequestedByUserId`, `RequestedByFullName(150)`, `RequestedByEmail(256)`, `Category`, `Amount(18,2)`, `Currency`, `AmountInTry(18,2)`, `Description(1000)`, `Status`, `ApprovalStage`, `HrApprovedBy/At`, `AdminApprovedBy/At`, `RejectedBy/At`, `RejectionReason(500)`, Audit + SoftDelete<br/>**Indexler:** `(TenantId, Status, Category, CreatedAt)`, `(TenantId, RequestedByUserId)` |
 | `outbox_messages` | Transactional Outbox tablosu | `Id`, `TenantId`, `EventType(200)`, `RoutingKey(100)`, `Payload`, `CorrelationId(100)`, `OccurredOnUtc`, `ProcessedOnUtc`, `RetryCount`, `LastError`<br/>**Index:** `(ProcessedOnUtc, OccurredOnUtc)` |
 
 ### `notification_db` (NotificationService)
@@ -759,8 +758,8 @@ Erişim yetkisi doğrulanan bildirimi soft-delete eder.
 - `CurrencyRates:USD` (`35.0`), `CurrencyRates:EUR` (`38.0`)
 
 ### Birim ve Entegrasyon Testleri (`dotnet test IzometriCase.sln`)
-Toplam **115 test** (**98 birim testi** + **17 HTTP entegrasyon testi** — Docker/DB/RabbitMQ/Keycloak bağımlılığı olmadan tamamen izole çalışır):
-- **`tests/ExpenseService.UnitTests` (80 birim testi):** Result Pattern ve `ValidationBehavior`, Value Object sınır değerleri (19/20/1001 karakter açıklama, 9/10/501 karakter red nedeni, 0/negatif tutar, e-posta normalizasyonu), 5.000 TL altı/üstü ve USD/EUR dönüşümlü sıralı onay iş akışı, çoklu rol onayı, tüm CQRS handler senaryoları, fail-closed Multi-Tenancy (`TenantId == null` dahil), tenant bazlı e-posta tekilliği, Soft Delete, Outbox atomikliği ve PBKDF2 şifre doğrulama.
+Toplam **113 test** (**96 birim testi** + **17 HTTP entegrasyon testi** — Docker/DB/RabbitMQ/Keycloak bağımlılığı olmadan tamamen izole çalışır):
+- **`tests/ExpenseService.UnitTests` (78 birim testi):** Result Pattern ve `ValidationBehavior`, Value Object sınır değerleri (19/20/1001 karakter açıklama, 9/10/501 karakter red nedeni, 0/negatif tutar, e-posta normalizasyonu), 5.000 TL altı/üstü ve USD/EUR dönüşümlü sıralı onay iş akışı, çoklu rol onayı, tüm CQRS handler senaryoları (Keycloak-only `/api/auth/login` ve `/api/users` dahil), fail-closed Multi-Tenancy (`TenantId == null` dahil), Soft Delete, Outbox atomikliği ve standart OIDC `KeycloakClaimsMapper` testleri.
 - **`tests/NotificationService.UnitTests` (18 birim testi):** RabbitMQ event handler'ları, 3 denemeli retry + DLQ politikası (`ConsumerRetryPolicy`), senkron HTTP zenginleştirme ve Graceful Degradation fallback, sender hata durumu (`Failed`), `SourceEventId` idempotency, okundu işaretleme idempotency, rol/kullanıcı görünürlük filtreleri, fail-closed multi-tenant izolasyon ve soft delete testleri.
 - **`tests/ExpenseService.IntegrationTests` (13 HTTP entegrasyon testi):** `WebApplicationFactory<Program>` ile tam ASP.NET Core HTTP pipeline testleri — `/health` ve `X-Correlation-Id` yayılımı, bozuk JSON -> `400 ProblemDetails`, FluentValidation alan hataları, `401 Unauthorized`, `/api/auth/login` + `/api/users` Admin CRUD/çoklu rol/soft-delete ve `409 Conflict`, `POST/PUT/submit/DELETE /api/expenses` üzerinde `PersonelOrAdmin` politikası (HR -> `403`, Admin & Personel -> `201`), `<= 5.000 TRY` HR tek aşamalı onay ve `> 5.000 TRY` HR -> Admin sıralı onay + atomik `OutboxMessages` kaydı, reddetme (`rejectionReason`), rol/tenant izolasyonu (`ACME` vs `BETA`) ve `GET /api/internal/expenses/{id}` API Key doğrulaması.
 - **`tests/NotificationService.IntegrationTests` (4 HTTP entegrasyon testi):** `WebApplicationFactory<Program>` ile `/health` & `X-Correlation-Id`, `401 Unauthorized`, pagination validasyon (`400`), event işleme + `SourceEventId` idempotency + zenginleştirme & fallback, rol bazlı (HR broadcast) ve kullanıcı bazlı (`Personel` yalnız kendi bildirimi) görünürlük/erişim kısıtları (`403`), cross-tenant `404` izolasyonu, `PATCH /api/notifications/{id}/read` ve `DELETE /api/notifications/{id}` soft delete doğrulaması.

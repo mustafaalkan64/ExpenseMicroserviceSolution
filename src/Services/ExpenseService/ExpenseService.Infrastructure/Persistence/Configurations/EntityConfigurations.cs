@@ -22,78 +22,6 @@ public sealed class TenantConfiguration : IEntityTypeConfiguration<Tenant>
     }
 }
 
-public sealed class RoleConfiguration : IEntityTypeConfiguration<Role>
-{
-    public void Configure(EntityTypeBuilder<Role> builder)
-    {
-        builder.ToTable("roles");
-        builder.HasKey(x => x.Id);
-
-        builder.Property(x => x.Name).IsRequired().HasMaxLength(50);
-        builder.Property(x => x.Description).HasMaxLength(250);
-
-        builder.HasIndex(x => x.Name)
-            .IsUnique()
-            .HasFilter("\"IsDeleted\" = false");
-    }
-}
-
-public sealed class UserConfiguration : IEntityTypeConfiguration<User>
-{
-    public void Configure(EntityTypeBuilder<User> builder)
-    {
-        builder.ToTable("users");
-        builder.HasKey(x => x.Id);
-
-        builder.Property(x => x.TenantId).IsRequired();
-        builder.Property(x => x.FullName).IsRequired().HasMaxLength(150);
-        builder.Property(x => x.PasswordHash).IsRequired().HasMaxLength(512);
-
-        builder.Property(x => x.Email)
-            .HasConversion(
-                email => email.Value,
-                value => EmailAddress.Create(value))
-            .HasColumnName("Email")
-            .IsRequired()
-            .HasMaxLength(256);
-
-        // Tenant-scoped email uniqueness (same email can exist across different tenants)
-        builder.HasIndex(x => new { x.TenantId, x.Email })
-            .IsUnique()
-            .HasFilter("\"IsDeleted\" = false");
-
-        builder.HasMany(x => x.UserRoles)
-            .WithOne()
-            .HasForeignKey(ur => ur.UserId)
-            .OnDelete(DeleteBehavior.Restrict);
-
-        builder.Navigation(x => x.UserRoles).UsePropertyAccessMode(PropertyAccessMode.Field);
-    }
-}
-
-public sealed class UserRoleConfiguration : IEntityTypeConfiguration<UserRole>
-{
-    public void Configure(EntityTypeBuilder<UserRole> builder)
-    {
-        builder.ToTable("user_roles");
-        builder.HasKey(x => x.Id);
-        builder.Property(x => x.Id).ValueGeneratedNever();
-
-        builder.Property(x => x.TenantId).IsRequired();
-        builder.Property(x => x.UserId).IsRequired();
-        builder.Property(x => x.RoleId).IsRequired();
-
-        builder.HasOne(x => x.Role)
-            .WithMany()
-            .HasForeignKey(x => x.RoleId)
-            .OnDelete(DeleteBehavior.Restrict);
-
-        builder.HasIndex(x => new { x.TenantId, x.UserId, x.RoleId })
-            .IsUnique()
-            .HasFilter("\"IsDeleted\" = false");
-    }
-}
-
 public sealed class ExpenseRequestConfiguration : IEntityTypeConfiguration<ExpenseRequest>
 {
     public void Configure(EntityTypeBuilder<ExpenseRequest> builder)
@@ -103,6 +31,8 @@ public sealed class ExpenseRequestConfiguration : IEntityTypeConfiguration<Expen
 
         builder.Property(x => x.TenantId).IsRequired();
         builder.Property(x => x.RequestedByUserId).IsRequired();
+        builder.Property(x => x.RequestedByFullName).IsRequired().HasMaxLength(150);
+        builder.Property(x => x.RequestedByEmail).IsRequired().HasMaxLength(256);
         builder.Property(x => x.Category).HasConversion<string>().HasMaxLength(30).IsRequired();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(30).IsRequired();
         builder.Property(x => x.ApprovalStage).HasConversion<string>().HasMaxLength(30).IsRequired();

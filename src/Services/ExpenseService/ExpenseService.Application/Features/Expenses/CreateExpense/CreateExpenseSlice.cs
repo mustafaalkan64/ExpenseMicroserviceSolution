@@ -71,13 +71,18 @@ public sealed class CreateExpenseCommandHandler(
 
         var amountInTry = currencyConverter.ConvertToTry(moneyResult.Value);
 
+        var requesterName = currentUserService.FullName ?? "Personel";
+        var requesterEmail = currentUserService.Email ?? string.Empty;
+
         var expenseResult = ExpenseRequest.TryCreate(
             tenantId,
             userId,
             request.Category,
             moneyResult.Value,
             amountInTry,
-            descriptionResult.Value);
+            descriptionResult.Value,
+            requestedByFullName: requesterName,
+            requestedByEmail: requesterEmail);
 
         if (expenseResult.IsFailure)
             return expenseResult.Error;
@@ -88,8 +93,8 @@ public sealed class CreateExpenseCommandHandler(
         {
             var submitResult = expense.Submit(
                 userId,
-                currentUserService.FullName ?? "Personel",
-                currentUserService.Email ?? string.Empty,
+                requesterName,
+                requesterEmail,
                 dateTimeProvider.UtcNow);
 
             if (submitResult.IsFailure)

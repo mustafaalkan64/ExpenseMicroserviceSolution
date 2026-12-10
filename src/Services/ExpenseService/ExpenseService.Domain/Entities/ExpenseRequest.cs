@@ -12,6 +12,8 @@ public sealed class ExpenseRequest : AggregateRoot
     public const decimal DualApprovalThresholdTry = 5_000m;
 
     public Guid RequestedByUserId { get; private set; }
+    public string RequestedByFullName { get; private set; } = string.Empty;
+    public string RequestedByEmail { get; private set; } = string.Empty;
     public ExpenseCategory Category { get; private set; }
     public Money Money { get; private set; } = null!;
     public decimal AmountInTry { get; private set; }
@@ -35,6 +37,8 @@ public sealed class ExpenseRequest : AggregateRoot
         Guid id,
         Guid tenantId,
         Guid requestedByUserId,
+        string requestedByFullName,
+        string requestedByEmail,
         ExpenseCategory category,
         Money money,
         decimal amountInTry,
@@ -42,6 +46,8 @@ public sealed class ExpenseRequest : AggregateRoot
         : base(id, tenantId)
     {
         RequestedByUserId = requestedByUserId;
+        RequestedByFullName = string.IsNullOrWhiteSpace(requestedByFullName) ? "Personel" : requestedByFullName.Trim();
+        RequestedByEmail = requestedByEmail?.Trim() ?? string.Empty;
         Category = category;
         Money = money;
         AmountInTry = decimal.Round(amountInTry, 2, MidpointRounding.AwayFromZero);
@@ -57,7 +63,9 @@ public sealed class ExpenseRequest : AggregateRoot
         Money money,
         decimal amountInTry,
         ExpenseDescription description,
-        Guid? id = null)
+        Guid? id = null,
+        string requestedByFullName = "Personel",
+        string requestedByEmail = "")
     {
         if (tenantId == Guid.Empty)
             return Error.Failure("invalid_tenant", "Tenant bilgisi zorunludur.");
@@ -75,6 +83,8 @@ public sealed class ExpenseRequest : AggregateRoot
             id ?? Guid.NewGuid(),
             tenantId,
             requestedByUserId,
+            requestedByFullName,
+            requestedByEmail,
             category,
             money,
             amountInTry,
@@ -88,9 +98,20 @@ public sealed class ExpenseRequest : AggregateRoot
         Money money,
         decimal amountInTry,
         ExpenseDescription description,
-        Guid? id = null)
+        Guid? id = null,
+        string requestedByFullName = "Personel",
+        string requestedByEmail = "")
     {
-        var result = TryCreate(tenantId, requestedByUserId, category, money, amountInTry, description, id);
+        var result = TryCreate(
+            tenantId,
+            requestedByUserId,
+            category,
+            money,
+            amountInTry,
+            description,
+            id,
+            requestedByFullName,
+            requestedByEmail);
         return result.IsSuccess
             ? result.Value
             : throw new DomainException(result.Error.Message, result.Error.Code);

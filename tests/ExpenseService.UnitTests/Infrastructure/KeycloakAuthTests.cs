@@ -18,12 +18,13 @@ public sealed class KeycloakAuthTests
     }
 
     [Fact]
-    public void MapKeycloakClaims_ShouldExtractRolesFromDirectClaimAndRealmAccessJson()
+    public void MapKeycloakClaims_ShouldExtractOnlyStaticAppRolesFromRealmAccessAndIgnoreSystemRoles()
     {
+        var userId = Guid.NewGuid().ToString();
         var identity = new ClaimsIdentity(
         [
-            new Claim("roles", "HR"),
-            new Claim("realm_access", """{"roles":["HR","Admin","offline_access"]}"""),
+            new Claim("sub", userId),
+            new Claim("realm_access", """{"roles":["HR","Admin","offline_access","default-roles-izometri","uma_authorization"]}"""),
             new Claim("name", "Zeynep Arslan"),
             new Claim("email", "hr.admin@acme.com")
         ], "Bearer");
@@ -32,8 +33,8 @@ public sealed class KeycloakAuthTests
         KeycloakClaimsMapper.MapKeycloakClaims(principal);
 
         var mappedRoles = principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
-        mappedRoles.Should().Contain(["HR", "Admin", "offline_access"]);
-        mappedRoles.Count(r => r.Equals("HR", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
+        mappedRoles.Should().BeEquivalentTo(["HR", "Admin"]);
+        principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be(userId);
         principal.FindFirstValue(ClaimTypes.Name).Should().Be("Zeynep Arslan");
         principal.FindFirstValue(ClaimTypes.Email).Should().Be("hr.admin@acme.com");
     }

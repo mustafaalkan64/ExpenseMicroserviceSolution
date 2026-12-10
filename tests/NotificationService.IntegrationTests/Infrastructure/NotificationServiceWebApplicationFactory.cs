@@ -116,7 +116,7 @@ public sealed class NotificationTestAuthHandler(
 
         var claims = new List<Claim>
         {
-            new(CustomClaimTypes.UserId, userIdValues.First()!),
+            new(CustomClaimTypes.Subject, userIdValues.First()!),
             new(ClaimTypes.NameIdentifier, userIdValues.First()!)
         };
 

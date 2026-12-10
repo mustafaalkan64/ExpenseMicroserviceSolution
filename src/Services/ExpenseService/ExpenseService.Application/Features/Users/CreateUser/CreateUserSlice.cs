@@ -1,9 +1,7 @@
 using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
-using BuildingBlocks.Domain.Abstractions;
 using BuildingBlocks.Domain.Results;
-using ExpenseService.Domain.Entities;
 using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
 using FluentValidation;
@@ -27,7 +25,17 @@ public sealed record UserResponse(
     string Email,
     bool IsActive,
     IReadOnlyList<string> Roles,
-    DateTime CreatedAt);
+    DateTime CreatedAt)
+{
+    public static UserResponse FromIdentity(IdentityUserInfo user) => new(
+        user.Id,
+        user.TenantId,
+        user.FullName,
+        user.Email,
+        user.IsActive,
+        user.Roles,
+        user.CreatedAt);
+}
 
 public sealed class CreateUserCommandValidator : AbstractValidator<CreateUserCommand>
 {
@@ -56,10 +64,7 @@ public sealed class CreateUserCommandValidator : AbstractValidator<CreateUserCom
 public sealed class CreateUserCommandHandler(
     ITenantContext tenantContext,
     ITenantRepository tenantRepository,
-    IUserRepository userRepository,
-    IRoleRepository roleRepository,
-    IIdentityProviderService identityProviderService,
-    IUnitOfWork unitOfWork)
+    IIdentityProviderService identityProviderService)
     : IRequestHandler<CreateUserCommand, Result<UserResponse>>
 {
     public async Task<Result<UserResponse>> Handle(CreateUserCommand request, CancellationToken cancellationToken)
@@ -75,41 +80,19 @@ public sealed class CreateUserCommandHandler(
         if (emailResult.IsFailure)
             return emailResult.Error;
 
-        var email = emailResult.Value;
-        var exists = await userRepository.EmailExistsInTenantAsync(tenantId, email.Value, cancellationToken);
-        if (exists)
-            return Error.Conflict($"'{email.Value}' e-posta adresi bu tenant içinde zaten kayıtlı.", "email_already_exists");
-
-        var roles = await roleRepository.GetByNamesAsync(request.Roles, cancellationToken);
-        if (roles.Count == 0)
-            return Error.Failure("roles_not_found", "Belirtilen roller sistemde bulunamadı.");
-
-        var user = User.Create(tenantId, request.FullName, email, "KEYCLOAK_MANAGED", roles);
-
         var idpResult = await identityProviderService.CreateUserAsync(
-            user.Id,
             tenant.Id,
             tenant.Code,
-            user.FullName,
-            user.Email.Value,
+            request.FullName.Trim(),
+            emailResult.Value.Value,
             request.Password,
-            user.GetActiveRoleNames(),
+            request.Roles,
             cancellationToken);
 
         if (idpResult.IsFailure)
             return idpResult.Error;
 
-        await userRepository.AddAsync(user, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        return new UserResponse(
-            user.Id,
-            user.TenantId,
-            user.FullName,
-            user.Email.Value,
-            user.IsActive,
-            user.GetActiveRoleNames(),
-            user.CreatedAt);
+        return UserResponse.FromIdentity(idpResult.Value);
     }
 }
 

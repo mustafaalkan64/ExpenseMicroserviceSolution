@@ -10,28 +10,40 @@ public interface ICurrencyConverter
     decimal ConvertToTry(Money money);
 }
 
-public interface IPasswordHasher
-{
-    string Hash(string password);
-    bool Verify(string password, string passwordHash);
-}
+public sealed record IdentityUserInfo(
+    Guid Id,
+    Guid TenantId,
+    string FullName,
+    string Email,
+    bool IsActive,
+    IReadOnlyList<string> Roles,
+    DateTime CreatedAt);
 
-public sealed record IdentityTokenResponse(
+public sealed record IdentityLoginResult(
     string AccessToken,
+    Guid UserId,
+    Guid TenantId,
+    string TenantCode,
+    string FullName,
+    string Email,
+    IReadOnlyList<string> Roles,
     string? RefreshToken,
     int ExpiresIn,
     string TokenType);
 
 public interface IIdentityProviderService
 {
-    Task<Result<IdentityTokenResponse>> LoginAsync(
+    Task<Result<IdentityLoginResult>> LoginAsync(
         string tenantCode,
         string email,
         string password,
         CancellationToken cancellationToken = default);
 
-    Task<Result> CreateUserAsync(
-        Guid userId,
+    Task<Result<IReadOnlyList<IdentityUserInfo>>> GetUsersByTenantAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<IdentityUserInfo>> CreateUserAsync(
         Guid tenantId,
         string tenantCode,
         string fullName,
@@ -40,34 +52,23 @@ public interface IIdentityProviderService
         IReadOnlyCollection<string> roles,
         CancellationToken cancellationToken = default);
 
-    Task<Result> ReplaceUserRolesAsync(
-        string tenantCode,
-        string email,
+    Task<Result<IdentityUserInfo>> ReplaceUserRolesAsync(
+        Guid userId,
+        Guid tenantId,
         IReadOnlyCollection<string> roles,
         CancellationToken cancellationToken = default);
 
     Task<Result> DisableUserAsync(
-        string tenantCode,
-        string email,
+        Guid userId,
+        Guid tenantId,
+        Guid? deletedByUserId,
+        DateTime deletedAtUtc,
         CancellationToken cancellationToken = default);
 }
 
 public interface ITenantRepository : IGenericRepository<Tenant>
 {
     Task<Tenant?> GetByCodeAsync(string code, CancellationToken cancellationToken = default);
-}
-
-public interface IRoleRepository : IGenericRepository<Role>
-{
-    Task<IReadOnlyList<Role>> GetByNamesAsync(IEnumerable<string> names, CancellationToken cancellationToken = default);
-}
-
-public interface IUserRepository : IGenericRepository<User>
-{
-    Task<User?> GetByIdWithRolesAsync(Guid id, CancellationToken cancellationToken = default);
-    Task<User?> GetByEmailForTenantAsync(Guid tenantId, string normalizedEmail, CancellationToken cancellationToken = default);
-    Task<bool> EmailExistsInTenantAsync(Guid tenantId, string normalizedEmail, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<User>> GetAllWithRolesAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed record ExpenseQueryFilter(

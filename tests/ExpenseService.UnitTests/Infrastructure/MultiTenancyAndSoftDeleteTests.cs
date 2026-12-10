@@ -1,6 +1,9 @@
+using System.Security.Claims;
 using BuildingBlocks.Application.Abstractions;
+using BuildingBlocks.Application.Security;
 using BuildingBlocks.Infrastructure.Context;
 using BuildingBlocks.Infrastructure.Persistence;
+using BuildingBlocks.Infrastructure.Security;
 using ExpenseService.Domain.Entities;
 using ExpenseService.Domain.Enums;
 using ExpenseService.Domain.ValueObjects;
@@ -95,40 +98,6 @@ public sealed class MultiTenancyAndSoftDeleteTests
     }
 
     [Fact]
-    public async Task TenantScopedEmail_SameEmailAcrossTenants_ShouldBeIsolatedPerTenant()
-    {
-        var dbName = Guid.NewGuid().ToString();
-        var tenantA = Guid.NewGuid();
-        var tenantB = Guid.NewGuid();
-        var role = Role.Create("Personel", "Personel");
-
-        var tenantContext = new TestTenantContext();
-        tenantContext.SetTenant(tenantA);
-
-        await using (var ctx = CreateDbContext(dbName, tenantContext, Guid.NewGuid()))
-        {
-            ctx.Roles.Add(role);
-            ctx.Users.Add(User.Create(tenantA, "Ortak A", EmailAddress.Create("ortak@izometri.com"), "h1", [role]));
-            ctx.Users.Add(User.Create(tenantB, "Ortak B", EmailAddress.Create("ortak@izometri.com"), "h2", [role]));
-            await ctx.SaveChangesAsync();
-        }
-
-        tenantContext.SetTenant(tenantA);
-        await using (var ctxA = CreateDbContext(dbName, tenantContext, Guid.NewGuid()))
-        {
-            var usersA = await ctxA.Users.ToListAsync();
-            usersA.Should().ContainSingle().Which.FullName.Should().Be("Ortak A");
-        }
-
-        tenantContext.SetTenant(tenantB);
-        await using (var ctxB = CreateDbContext(dbName, tenantContext, Guid.NewGuid()))
-        {
-            var usersB = await ctxB.Users.ToListAsync();
-            usersB.Should().ContainSingle().Which.FullName.Should().Be("Ortak B");
-        }
-    }
-
-    [Fact]
     public async Task SoftDeleteInterceptor_RemovingEntity_ShouldNeverHardDeleteAndShouldFilterOut()
     {
         var dbName = Guid.NewGuid().ToString();
@@ -217,13 +186,24 @@ public sealed class MultiTenancyAndSoftDeleteTests
     }
 
     [Fact]
-    public void Pbkdf2PasswordHasher_ShouldVerifyValidAndRejectInvalidOrMalformedHashes()
+    public void KeycloakClaimsMapper_ShouldMapOnlyStaticRolesFromRealmAccessAndStandardOidcSubject()
     {
-        var hasher = new Pbkdf2PasswordHasher();
-        var hash = hasher.Hash("Password123!");
+        var userId = Guid.NewGuid().ToString();
+        var identity = new ClaimsIdentity(
+        [
+            new Claim(CustomClaimTypes.Subject, userId),
+            new Claim("name", "Zeynep Arslan"),
+            new Claim("email", "hr.admin@acme.com"),
+            new Claim("realm_access", """{"roles":["HR","Admin","default-roles-izometri","offline_access","uma_authorization"]}""")
+        ], "Bearer");
+        var principal = new ClaimsPrincipal(identity);
 
-        hasher.Verify("Password123!", hash).Should().BeTrue();
-        hasher.Verify("WrongPassword!", hash).Should().BeFalse();
-        hasher.Verify("Password123!", "malformed-hash").Should().BeFalse();
+        KeycloakClaimsMapper.MapKeycloakClaims(principal);
+
+        principal.FindAll(ClaimTypes.Role).Select(c => c.Value)
+            .Should().BeEquivalentTo([StaticRoles.HR, StaticRoles.Admin]);
+        principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be(userId);
+        principal.FindFirstValue(ClaimTypes.Name).Should().Be("Zeynep Arslan");
+        principal.FindFirstValue(ClaimTypes.Email).Should().Be("hr.admin@acme.com");
     }
 }

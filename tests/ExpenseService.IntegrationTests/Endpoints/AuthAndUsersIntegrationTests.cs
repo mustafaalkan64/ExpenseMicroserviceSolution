@@ -3,12 +3,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using ExpenseService.Application.Features.Auth.Login;
 using ExpenseService.Application.Features.Users.CreateUser;
-using ExpenseService.Infrastructure.Persistence;
 using ExpenseService.Infrastructure.Persistence.Seed;
 using ExpenseService.IntegrationTests.Infrastructure;
 using FluentAssertions;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace ExpenseService.IntegrationTests.Endpoints;
 
@@ -33,6 +30,7 @@ public sealed class AuthAndUsersIntegrationTests
         var login = await okResponse.Content.ReadFromJsonAsync<LoginResponse>(JsonOptions);
         login.Should().NotBeNull();
         login!.AccessToken.Should().Be("fake-kc-token-acme:hr@acme.com");
+        login.UserId.Should().Be(SeedConstants.AcmeHrUserId);
         login.TenantId.Should().Be(SeedConstants.AcmeTenantId);
         login.Roles.Should().Contain("HR");
 
@@ -57,11 +55,18 @@ public sealed class AuthAndUsersIntegrationTests
     }
 
     [Fact]
-    public async Task UsersCrud_AdminCanCreateUpdateRolesSoftDeleteAndAllowSameEmailAcrossTenants()
+    public async Task UsersCrud_KeycloakOnly_AdminCanListCreateUpdateRolesDisableAndIsolateTenants()
     {
         await using var factory = new ExpenseServiceWebApplicationFactory();
+        using var anonClient = factory.CreateAnonymousClient();
         using var acmeAdmin = factory.CreateAcmeAdminClient();
         using var betaAdmin = factory.CreateBetaAdminClient();
+
+        // 0. GET /api/users returns only ACME tenant users
+        var initialAcmeUsers = await acmeAdmin.GetFromJsonAsync<List<UserResponse>>("/api/users", JsonOptions);
+        initialAcmeUsers.Should().NotBeNull();
+        initialAcmeUsers!.Should().OnlyContain(u => u.TenantId == SeedConstants.AcmeTenantId);
+        initialAcmeUsers.Should().HaveCount(5);
 
         // 1. Create user in ACME
         var createRes = await acmeAdmin.PostAsJsonAsync("/api/users", new
@@ -99,7 +104,14 @@ public sealed class AuthAndUsersIntegrationTests
         });
         betaRes.StatusCode.Should().Be(HttpStatusCode.Created);
 
-        // 4. Update roles (multi-role + soft delete old UserRole, no concurrency exception)
+        // 4. Cross-tenant admin cannot update ACME user roles -> 404 NotFound
+        var crossTenantUpdate = await betaAdmin.PutAsJsonAsync($"/api/users/{created.Id}/roles", new
+        {
+            roles = new[] { "Admin" }
+        });
+        crossTenantUpdate.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // 5. Update roles in ACME (multi-role)
         var updateRes = await acmeAdmin.PutAsJsonAsync($"/api/users/{created.Id}/roles", new
         {
             roles = new[] { "HR", "Admin" }
@@ -107,21 +119,26 @@ public sealed class AuthAndUsersIntegrationTests
         updateRes.StatusCode.Should().Be(HttpStatusCode.OK);
         var updated = await updateRes.Content.ReadFromJsonAsync<UserResponse>(JsonOptions);
         updated!.Roles.Should().BeEquivalentTo(["HR", "Admin"]);
-        factory.IdentityProvider.RoleUpdates.Should().ContainSingle(r => r.Username == "acme:selin@shared.com");
+        factory.IdentityProvider.RoleUpdates.Should().ContainSingle(r => r.UserId == created.Id);
 
-        // 5. Admin cannot delete own account -> 400 Bad Request
+        // 6. Admin cannot delete own account -> 400 Bad Request
         var selfDeleteRes = await acmeAdmin.DeleteAsync($"/api/users/{SeedConstants.AcmeAdminUserId}");
         selfDeleteRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
-        // 6. Soft delete created user -> 204 No Content + disabled in IdP + IsDeleted=true in DB
+        // 7. Disable (soft delete) user in Keycloak -> 204 No Content, hidden from GET /api/users, cannot login
         var deleteRes = await acmeAdmin.DeleteAsync($"/api/users/{created.Id}");
         deleteRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        factory.IdentityProvider.DisabledUsernames.Should().Contain("acme:selin@shared.com");
+        factory.IdentityProvider.DisabledUsers.Should().Contain((created.Id, SeedConstants.AcmeAdminUserId));
 
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<ExpenseDbContext>();
-        var deletedUser = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == created.Id);
-        deletedUser.IsDeleted.Should().BeTrue();
-        deletedUser.DeletedBy.Should().Be(SeedConstants.AcmeAdminUserId);
+        var afterDeleteUsers = await acmeAdmin.GetFromJsonAsync<List<UserResponse>>("/api/users", JsonOptions);
+        afterDeleteUsers!.Should().NotContain(u => u.Id == created.Id);
+
+        var disabledLogin = await anonClient.PostAsJsonAsync("/api/auth/login", new
+        {
+            tenantCode = "ACME",
+            email = "selin@shared.com",
+            password = "NewPassword123!"
+        });
+        disabledLogin.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 }

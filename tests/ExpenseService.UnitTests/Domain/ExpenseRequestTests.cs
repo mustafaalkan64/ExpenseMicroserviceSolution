@@ -426,33 +426,23 @@ public sealed class ExpenseRequestTests
         pending.EnsureCanSoftDelete(AdminUserId, isAdmin: true).IsSuccess.Should().BeTrue();
     }
 
-    // --- User Role Replacement (Soft Delete of Removed Roles) ---
+    // --- Requester Snapshot (Keycloak-only identity, no local users table) ---
 
     [Fact]
-    public void User_ReplaceRoles_ShouldSoftDeleteRemovedRolesAndAddNewOnes()
+    public void Create_WithRequesterSnapshot_ShouldPersistRequesterNameAndEmailOnAggregate()
     {
-        var hrRole = Role.Create("HR", "HR");
-        var adminRole = Role.Create("Admin", "Admin");
-        var personelRole = Role.Create("Personel", "Personel");
-        var user = User.Create(TenantId, "Zeynep Arslan", EmailAddress.Create("zeynep@acme.com"), "hash", [hrRole, personelRole]);
+        var expense = ExpenseRequest.Create(
+            TenantId,
+            RequesterId,
+            ExpenseCategory.Education,
+            Money.Create(2_500m, Currency.TRY),
+            2_500m,
+            ExpenseDescription.Create(ValidDescription),
+            requestedByFullName: "  Mehmet Kaya  ",
+            requestedByEmail: " personel@acme.com ");
 
-        var result = user.ReplaceRoles([adminRole, hrRole], AdminUserId, DateTime.UtcNow);
-
-        result.IsSuccess.Should().BeTrue();
-        user.GetActiveRoleNames().Should().BeEquivalentTo(["HR", "Admin"]);
-        user.UserRoles.Single(ur => ur.RoleId == personelRole.Id).IsDeleted.Should().BeTrue();
-    }
-
-    [Fact]
-    public void User_ReplaceRoles_WithEmptyList_ShouldReturnFailure()
-    {
-        var role = Role.Create("Personel", "Personel");
-        var user = User.Create(TenantId, "Ali", EmailAddress.Create("ali@acme.com"), "hash", [role]);
-
-        var result = user.ReplaceRoles([], AdminUserId, DateTime.UtcNow);
-
-        result.IsFailure.Should().BeTrue();
-        result.Error.Code.Should().Be("empty_roles");
+        expense.RequestedByFullName.Should().Be("Mehmet Kaya");
+        expense.RequestedByEmail.Should().Be("personel@acme.com");
     }
 
     // --- Legacy Create Throws DomainException Check ---

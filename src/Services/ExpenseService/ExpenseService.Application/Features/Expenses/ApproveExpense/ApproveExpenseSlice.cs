@@ -18,7 +18,6 @@ public sealed class ApproveExpenseCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
-    IUserRepository userRepository,
     IUnitOfWork unitOfWork)
     : IRequestHandler<ApproveExpenseCommand, Result<ExpenseResponse>>
 {
@@ -31,13 +30,11 @@ public sealed class ApproveExpenseCommandHandler(
         if (expense is null)
             return Error.NotFound("ExpenseRequest", request.ExpenseId);
 
-        var requester = await userRepository.GetByIdAsync(expense.RequestedByUserId, cancellationToken);
-
         var approveResult = expense.Approve(
             actorUserId,
             currentUserService.Roles,
-            requester?.FullName ?? "Personel",
-            requester?.Email.Value ?? string.Empty,
+            expense.RequestedByFullName,
+            expense.RequestedByEmail,
             dateTimeProvider.UtcNow);
 
         if (approveResult.IsFailure)

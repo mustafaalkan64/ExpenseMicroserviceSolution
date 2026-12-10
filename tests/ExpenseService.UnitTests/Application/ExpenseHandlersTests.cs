@@ -201,7 +201,7 @@ public sealed class ExpenseHandlersTests
 
         var uow = new Mock<IUnitOfWork>();
         var handler = new ApproveExpenseCommandHandler(
-            currentUser.Object, clock.Object, expenseRepo.Object, Mock.Of<IUserRepository>(), uow.Object);
+            currentUser.Object, clock.Object, expenseRepo.Object, uow.Object);
 
         var result = await handler.Handle(new ApproveExpenseCommand(expense.Id), CancellationToken.None);
 
@@ -229,7 +229,7 @@ public sealed class ExpenseHandlersTests
 
         var uow = new Mock<IUnitOfWork>();
         var handler = new RejectExpenseCommandHandler(
-            currentUser.Object, Mock.Of<IDateTimeProvider>(), expenseRepo.Object, Mock.Of<IUserRepository>(), uow.Object);
+            currentUser.Object, Mock.Of<IDateTimeProvider>(), expenseRepo.Object, uow.Object);
 
         var result = await handler.Handle(new RejectExpenseCommand(expense.Id, "Kısa"), CancellationToken.None);
 
@@ -359,29 +359,33 @@ public sealed class ExpenseHandlersTests
         var ownerId = Guid.NewGuid();
         var expense = ExpenseRequest.Create(
             tenantId, ownerId, ExpenseCategory.Education, Money.Create(100m, Currency.USD), 3_500m,
-            ExpenseDescription.Create(ValidDesc));
+            ExpenseDescription.Create(ValidDesc),
+            requestedByFullName: "Mehmet Kaya",
+            requestedByEmail: "personel@acme.com");
 
         var tenantCtx = new Mock<ITenantContext>();
         var expenseRepo = new Mock<IExpenseRepository>();
         expenseRepo.Setup(x => x.GetByIdIgnoringTenantFilterAsync(expense.Id, tenantId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(expense);
 
-        var handler = new GetInternalExpenseDetailQueryHandler(tenantCtx.Object, expenseRepo.Object, Mock.Of<IUserRepository>());
+        var handler = new GetInternalExpenseDetailQueryHandler(tenantCtx.Object, expenseRepo.Object);
         var result = await handler.Handle(new GetInternalExpenseDetailQuery(expense.Id, tenantId), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Id.Should().Be(expense.Id);
         result.Value.TenantId.Should().Be(tenantId);
+        result.Value.RequestedByFullName.Should().Be("Mehmet Kaya");
+        result.Value.RequestedByEmail.Should().Be("personel@acme.com");
         tenantCtx.Verify(x => x.SetTenant(tenantId), Times.Once);
     }
 
-    // --- Users (Keycloak Admin API Sync) ---
+    // --- Users (Keycloak-only Admin API) ---
 
     [Fact]
-    public async Task CreateUserHandler_HappyPath_ShouldSyncToKeycloakAndPersistLocally()
+    public async Task CreateUserHandler_HappyPath_ShouldDelegateToKeycloakAndReturnCreatedUser()
     {
         var tenant = Tenant.Create("Acme", "ACME");
-        var hrRole = Role.Create("HR", "HR");
+        var createdUserId = Guid.NewGuid();
 
         var tenantCtx = new Mock<ITenantContext>();
         tenantCtx.Setup(x => x.TenantId).Returns(tenant.Id);
@@ -389,39 +393,27 @@ public sealed class ExpenseHandlersTests
         var tenantRepo = new Mock<ITenantRepository>();
         tenantRepo.Setup(x => x.GetByIdAsync(tenant.Id, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
 
-        var userRepo = new Mock<IUserRepository>();
-        userRepo.Setup(x => x.EmailExistsInTenantAsync(tenant.Id, "yeni@acme.com", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        var roleRepo = new Mock<IRoleRepository>();
-        roleRepo.Setup(x => x.GetByNamesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([hrRole]);
-
         var idp = new Mock<IIdentityProviderService>();
         idp.Setup(x => x.CreateUserAsync(
-                It.IsAny<Guid>(), tenant.Id, "ACME", "Yeni Kullanıcı", "yeni@acme.com", "Password123!",
+                tenant.Id, "ACME", "Yeni Kullanıcı", "yeni@acme.com", "Password123!",
                 It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Success());
+            .ReturnsAsync(new IdentityUserInfo(
+                createdUserId, tenant.Id, "Yeni Kullanıcı", "yeni@acme.com", true, ["HR"], DateTime.UtcNow));
 
-        var uow = new Mock<IUnitOfWork>();
-        var handler = new CreateUserCommandHandler(
-            tenantCtx.Object, tenantRepo.Object, userRepo.Object, roleRepo.Object, idp.Object, uow.Object);
+        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object);
 
         var result = await handler.Handle(
             new CreateUserCommand("Yeni Kullanıcı", "yeni@acme.com", "Password123!", ["HR"]),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
+        result.Value.Id.Should().Be(createdUserId);
         result.Value.Email.Should().Be("yeni@acme.com");
         result.Value.Roles.Should().Contain("HR");
-        idp.Verify(x => x.CreateUserAsync(
-            result.Value.Id, tenant.Id, "ACME", "Yeni Kullanıcı", "yeni@acme.com", "Password123!",
-            It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()), Times.Once);
-        uow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task CreateUserHandler_DuplicateEmailInSameTenant_ShouldReturnConflictResult()
+    public async Task CreateUserHandler_DuplicateEmailInSameTenant_ShouldReturnConflictFromKeycloak()
     {
         var tenant = Tenant.Create("Acme", "ACME");
         var tenantCtx = new Mock<ITenantContext>();
@@ -430,13 +422,13 @@ public sealed class ExpenseHandlersTests
         var tenantRepo = new Mock<ITenantRepository>();
         tenantRepo.Setup(x => x.GetByIdAsync(tenant.Id, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
 
-        var userRepo = new Mock<IUserRepository>();
-        userRepo.Setup(x => x.EmailExistsInTenantAsync(tenant.Id, "ali@acme.com", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
-
         var idp = new Mock<IIdentityProviderService>();
-        var handler = new CreateUserCommandHandler(
-            tenantCtx.Object, tenantRepo.Object, userRepo.Object, Mock.Of<IRoleRepository>(), idp.Object, Mock.Of<IUnitOfWork>());
+        idp.Setup(x => x.CreateUserAsync(
+                tenant.Id, "ACME", "Ali Veli", "ali@acme.com", "Password123!",
+                It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Error.Conflict("'ali@acme.com' e-posta adresi bu tenant içinde zaten kayıtlı.", "email_already_exists"));
+
+        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object);
 
         var result = await handler.Handle(
             new CreateUserCommand("Ali Veli", "ali@acme.com", "Password123!", ["Personel"]),
@@ -444,35 +436,25 @@ public sealed class ExpenseHandlersTests
 
         result.IsFailure.Should().BeTrue();
         result.Error.Type.Should().Be(ErrorType.Conflict);
-        idp.Verify(x => x.CreateUserAsync(
-            It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(),
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task CreateUserHandler_WhenKeycloakFails_ShouldNotPersistUserInDb()
+    public async Task CreateUserHandler_WhenKeycloakUnavailable_ShouldReturnFailure()
     {
         var tenant = Tenant.Create("Acme", "ACME");
-        var role = Role.Create("Personel", "Personel");
-
         var tenantCtx = new Mock<ITenantContext>();
         tenantCtx.Setup(x => x.TenantId).Returns(tenant.Id);
 
         var tenantRepo = new Mock<ITenantRepository>();
         tenantRepo.Setup(x => x.GetByIdAsync(tenant.Id, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
 
-        var roleRepo = new Mock<IRoleRepository>();
-        roleRepo.Setup(x => x.GetByNamesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync([role]);
-
         var idp = new Mock<IIdentityProviderService>();
         idp.Setup(x => x.CreateUserAsync(
-                It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Error.Failure("identity_provider_unavailable", "Keycloak down"));
 
-        var uow = new Mock<IUnitOfWork>();
-        var handler = new CreateUserCommandHandler(
-            tenantCtx.Object, tenantRepo.Object, Mock.Of<IUserRepository>(), roleRepo.Object, idp.Object, uow.Object);
+        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object);
 
         var result = await handler.Handle(
             new CreateUserCommand("Ali Veli", "ali@acme.com", "Password123!", ["Personel"]),
@@ -480,19 +462,22 @@ public sealed class ExpenseHandlersTests
 
         result.IsFailure.Should().BeTrue();
         result.Error.Code.Should().Be("identity_provider_unavailable");
-        uow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
     public async Task DeleteUserHandler_DeletingSelf_ShouldReturnFailure()
     {
+        var tenantId = Guid.NewGuid();
         var adminId = Guid.NewGuid();
+
+        var tenantCtx = new Mock<ITenantContext>();
+        tenantCtx.Setup(x => x.TenantId).Returns(tenantId);
+
         var currentUser = new Mock<ICurrentUserService>();
         currentUser.Setup(x => x.UserId).Returns(adminId);
 
         var handler = new DeleteUserCommandHandler(
-            Mock.Of<ITenantRepository>(), Mock.Of<IUserRepository>(), Mock.Of<IIdentityProviderService>(),
-            currentUser.Object, Mock.Of<IDateTimeProvider>(), Mock.Of<IUnitOfWork>());
+            tenantCtx.Object, Mock.Of<IIdentityProviderService>(), currentUser.Object, Mock.Of<IDateTimeProvider>());
 
         var result = await handler.Handle(new DeleteUserCommand(adminId), CancellationToken.None);
 
@@ -501,96 +486,76 @@ public sealed class ExpenseHandlersTests
     }
 
     [Fact]
-    public async Task DeleteUserHandler_ValidUser_ShouldDisableInKeycloakAndSoftDeleteLocally()
+    public async Task DeleteUserHandler_ValidUser_ShouldDisableInKeycloakWithAuditMetadata()
     {
-        var tenant = Tenant.Create("Acme", "ACME");
-        var role = Role.Create("Personel", "Personel");
-        var user = User.Create(tenant.Id, "Mehmet", EmailAddress.Create("m@acme.com"), "KEYCLOAK_MANAGED", [role]);
+        var tenantId = Guid.NewGuid();
+        var targetUserId = Guid.NewGuid();
         var adminId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+
+        var tenantCtx = new Mock<ITenantContext>();
+        tenantCtx.Setup(x => x.TenantId).Returns(tenantId);
 
         var currentUser = new Mock<ICurrentUserService>();
         currentUser.Setup(x => x.UserId).Returns(adminId);
 
-        var tenantRepo = new Mock<ITenantRepository>();
-        tenantRepo.Setup(x => x.GetByIdAsync(tenant.Id, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
-
-        var userRepo = new Mock<IUserRepository>();
-        userRepo.Setup(x => x.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
-
-        var idp = new Mock<IIdentityProviderService>();
-        idp.Setup(x => x.DisableUserAsync("ACME", "m@acme.com", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Success());
-
         var clock = new Mock<IDateTimeProvider>();
-        var now = DateTime.UtcNow;
         clock.Setup(x => x.UtcNow).Returns(now);
 
-        var uow = new Mock<IUnitOfWork>();
-        var handler = new DeleteUserCommandHandler(
-            tenantRepo.Object, userRepo.Object, idp.Object, currentUser.Object, clock.Object, uow.Object);
+        var idp = new Mock<IIdentityProviderService>();
+        idp.Setup(x => x.DisableUserAsync(targetUserId, tenantId, adminId, now, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Success());
 
-        var result = await handler.Handle(new DeleteUserCommand(user.Id), CancellationToken.None);
+        var handler = new DeleteUserCommandHandler(tenantCtx.Object, idp.Object, currentUser.Object, clock.Object);
+
+        var result = await handler.Handle(new DeleteUserCommand(targetUserId), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        idp.Verify(x => x.DisableUserAsync("ACME", "m@acme.com", It.IsAny<CancellationToken>()), Times.Once);
-        userRepo.Verify(x => x.SoftDelete(user, adminId, now), Times.Once);
-        uow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        idp.Verify(x => x.DisableUserAsync(targetUserId, tenantId, adminId, now, It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    // --- Login (Keycloak OAuth2 Token Delegation) ---
+    // --- Login (Keycloak-only OAuth2 Token Delegation) ---
 
     [Fact]
-    public async Task LoginHandler_ValidCredentials_ShouldDelegateToKeycloakAndReturnToken()
+    public async Task LoginHandler_ValidCredentials_ShouldDelegateToKeycloakAndReturnDecodedIdentity()
     {
         var tenant = Tenant.Create("Acme", "ACME");
-        var role = Role.Create("HR", "HR");
-        var user = User.Create(tenant.Id, "Ayşe Demir", EmailAddress.Create("hr@acme.com"), "KEYCLOAK_MANAGED", [role]);
+        var userId = Guid.NewGuid();
 
         var tenantRepo = new Mock<ITenantRepository>();
         tenantRepo.Setup(x => x.GetByCodeAsync("ACME", It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
 
-        var userRepo = new Mock<IUserRepository>();
-        userRepo.Setup(x => x.GetByEmailForTenantAsync(tenant.Id, "hr@acme.com", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(user);
-
-        var tenantCtx = new Mock<ITenantContext>();
         var idp = new Mock<IIdentityProviderService>();
         idp.Setup(x => x.LoginAsync("ACME", "hr@acme.com", "Password123!", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new IdentityTokenResponse("keycloak-rs256-jwt", "keycloak-refresh", 7200, "Bearer"));
+            .ReturnsAsync(new IdentityLoginResult(
+                "keycloak-rs256-jwt", userId, tenant.Id, "ACME", "Ayşe Demir", "hr@acme.com", ["HR"],
+                "keycloak-refresh", 7200, "Bearer"));
 
-        var handler = new LoginCommandHandler(
-            tenantRepo.Object, userRepo.Object, tenantCtx.Object, idp.Object);
+        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object);
 
         var result = await handler.Handle(new LoginCommand("acme", "HR@ACME.COM", "Password123!"), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value.AccessToken.Should().Be("keycloak-rs256-jwt");
         result.Value.RefreshToken.Should().Be("keycloak-refresh");
+        result.Value.UserId.Should().Be(userId);
         result.Value.TenantId.Should().Be(tenant.Id);
         result.Value.Roles.Should().Contain("HR");
-        tenantCtx.Verify(x => x.SetTenant(tenant.Id), Times.Once);
     }
 
     [Fact]
     public async Task LoginHandler_WrongPassword_ShouldReturnUnauthorizedFromKeycloak()
     {
         var tenant = Tenant.Create("Acme", "ACME");
-        var role = Role.Create("HR", "HR");
-        var user = User.Create(tenant.Id, "Ayşe Demir", EmailAddress.Create("hr@acme.com"), "KEYCLOAK_MANAGED", [role]);
 
         var tenantRepo = new Mock<ITenantRepository>();
         tenantRepo.Setup(x => x.GetByCodeAsync("ACME", It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
-
-        var userRepo = new Mock<IUserRepository>();
-        userRepo.Setup(x => x.GetByEmailForTenantAsync(tenant.Id, "hr@acme.com", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(user);
 
         var idp = new Mock<IIdentityProviderService>();
         idp.Setup(x => x.LoginAsync("ACME", "hr@acme.com", "WrongPass!", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Error.Unauthorized("Geçersiz tenant kodu, e-posta veya şifre.", "invalid_credentials"));
 
-        var handler = new LoginCommandHandler(
-            tenantRepo.Object, userRepo.Object, Mock.Of<ITenantContext>(), idp.Object);
+        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object);
 
         var result = await handler.Handle(new LoginCommand("ACME", "hr@acme.com", "WrongPass!"), CancellationToken.None);
 
@@ -605,8 +570,7 @@ public sealed class ExpenseHandlersTests
         tenantRepo.Setup(x => x.GetByCodeAsync("UNKNOWN", It.IsAny<CancellationToken>())).ReturnsAsync((Tenant?)null);
 
         var idp = new Mock<IIdentityProviderService>();
-        var handler = new LoginCommandHandler(
-            tenantRepo.Object, Mock.Of<IUserRepository>(), Mock.Of<ITenantContext>(), idp.Object);
+        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object);
 
         var result = await handler.Handle(new LoginCommand("UNKNOWN", "hr@acme.com", "Password123!"), CancellationToken.None);
 

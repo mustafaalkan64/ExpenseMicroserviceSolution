@@ -43,7 +43,7 @@ public sealed class CurrentUserService(IHttpContextAccessor httpContextAccessor)
     {
         get
         {
-            var value = Principal?.FindFirstValue(CustomClaimTypes.UserId)
+            var value = Principal?.FindFirstValue(CustomClaimTypes.Subject)
                         ?? Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
             return Guid.TryParse(value, out var id) ? id : null;
         }
@@ -70,7 +70,6 @@ public sealed class CurrentUserService(IHttpContextAccessor httpContextAccessor)
     public IReadOnlyCollection<string> Roles =>
         Principal?
             .FindAll(ClaimTypes.Role)
-            .Concat(Principal.FindAll("roles"))
             .Select(c => c.Value)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray()

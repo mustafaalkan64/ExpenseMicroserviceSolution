@@ -10,9 +10,6 @@ public sealed class ExpenseDbContext(
     ITenantContext tenantContext) : BaseDbContext(options, tenantContext)
 {
     public DbSet<Tenant> Tenants => Set<Tenant>();
-    public DbSet<Role> Roles => Set<Role>();
-    public DbSet<User> Users => Set<User>();
-    public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<ExpenseRequest> ExpenseRequests => Set<ExpenseRequest>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 

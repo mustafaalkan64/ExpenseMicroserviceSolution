@@ -41,13 +41,10 @@ public static class DependencyInjection
 
         // Repositories & Unit of Work (TR-6)
         services.AddScoped<ITenantRepository, TenantRepository>();
-        services.AddScoped<IRoleRepository, RoleRepository>();
-        services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IExpenseRepository, ExpenseRepository>();
         services.AddScoped<IUnitOfWork, EfUnitOfWork<ExpenseDbContext>>();
 
-        // Domain & Infra Services
-        services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        // Domain & Infra Services (Users & Roles are managed exclusively by Keycloak)
         services.AddSingleton<ICurrencyConverter, ConfigurableCurrencyConverter>();
         services.AddHttpClient<IIdentityProviderService, KeycloakIdentityProviderService>(client =>
         {
