@@ -92,24 +92,81 @@ public sealed class LoggingBehavior<TRequest, TResponse>(
         CancellationToken cancellationToken)
     {
         var requestName = typeof(TRequest).Name;
+        var requestKind = ResolveRequestKind(requestName);
         var stopwatch = Stopwatch.StartNew();
 
+        using var scope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["RequestName"] = requestName,
+            ["RequestKind"] = requestKind,
+            ["CorrelationId"] = correlationContext.CorrelationId,
+            ["TenantId"] = currentUserService.TenantId,
+            ["UserId"] = currentUserService.UserId
+        });
+
         logger.LogInformation(
-            "Handling CQRS request {RequestName} | CorrelationId={CorrelationId} TenantId={TenantId} UserId={UserId}",
+            "Executing {RequestKind} {RequestName} | CorrelationId={CorrelationId} TenantId={TenantId} UserId={UserId}",
+            requestKind,
             requestName,
             correlationContext.CorrelationId,
             currentUserService.TenantId,
             currentUserService.UserId);
 
-        var response = await next();
+        try
+        {
+            var response = await next();
+            stopwatch.Stop();
 
-        stopwatch.Stop();
-        logger.LogInformation(
-            "Handled CQRS request {RequestName} in {ElapsedMs}ms | CorrelationId={CorrelationId}",
-            requestName,
-            stopwatch.ElapsedMilliseconds,
-            correlationContext.CorrelationId);
+            if (response is Result result && result.IsFailure)
+            {
+                logger.LogWarning(
+                    "Completed {RequestKind} {RequestName} with failure in {ElapsedMs}ms | ErrorType={ErrorType} ErrorCode={ErrorCode} ErrorMessage={ErrorMessage} CorrelationId={CorrelationId} TenantId={TenantId} UserId={UserId}",
+                    requestKind,
+                    requestName,
+                    stopwatch.ElapsedMilliseconds,
+                    result.Error.Type,
+                    result.Error.Code,
+                    result.Error.Message,
+                    correlationContext.CorrelationId,
+                    currentUserService.TenantId,
+                    currentUserService.UserId);
+            }
+            else
+            {
+                logger.LogInformation(
+                    "Completed {RequestKind} {RequestName} successfully in {ElapsedMs}ms | CorrelationId={CorrelationId} TenantId={TenantId} UserId={UserId}",
+                    requestKind,
+                    requestName,
+                    stopwatch.ElapsedMilliseconds,
+                    correlationContext.CorrelationId,
+                    currentUserService.TenantId,
+                    currentUserService.UserId);
+            }
 
-        return response;
+            return response;
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            logger.LogError(
+                ex,
+                "Unhandled exception in {RequestKind} {RequestName} after {ElapsedMs}ms | CorrelationId={CorrelationId} TenantId={TenantId} UserId={UserId}",
+                requestKind,
+                requestName,
+                stopwatch.ElapsedMilliseconds,
+                correlationContext.CorrelationId,
+                currentUserService.TenantId,
+                currentUserService.UserId);
+            throw;
+        }
+    }
+
+    private static string ResolveRequestKind(string requestName)
+    {
+        if (requestName.EndsWith("Command", StringComparison.Ordinal))
+            return "Command";
+        if (requestName.EndsWith("Query", StringComparison.Ordinal))
+            return "Query";
+        return "Request";
     }
 }

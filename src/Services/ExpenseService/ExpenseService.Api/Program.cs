@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using BuildingBlocks.Application.Extensions;
+using BuildingBlocks.Infrastructure.Logging;
 using BuildingBlocks.Infrastructure.Middleware;
 using BuildingBlocks.Infrastructure.Security;
 using ExpenseService.Application;
@@ -9,6 +10,8 @@ using ExpenseService.Infrastructure.Persistence.Seed;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.AddStructuredLogging("ExpenseService");
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -32,6 +35,7 @@ builder.Services.AddExpenseInfrastructure(builder.Configuration);
 var app = builder.Build();
 
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseStructuredRequestLogging();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
 app.UseSwagger();
@@ -45,6 +49,7 @@ app.UseSwaggerUI(options =>
 });
 
 app.UseAuthentication();
+app.UseMiddleware<LogContextEnrichmentMiddleware>();
 app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { service = "ExpenseService", status = "Healthy", utcNow = DateTime.UtcNow }))

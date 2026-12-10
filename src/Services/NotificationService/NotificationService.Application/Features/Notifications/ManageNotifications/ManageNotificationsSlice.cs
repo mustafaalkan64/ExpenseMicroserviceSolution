@@ -9,6 +9,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 using NotificationService.Domain.Entities;
 using NotificationService.Domain.Enums;
 using NotificationService.Domain.Repositories;
@@ -68,9 +69,11 @@ public sealed class GetNotificationsQueryValidator : AbstractValidator<GetNotifi
 
 public sealed class GetNotificationsQueryHandler(
     ICurrentUserService currentUserService,
-    INotificationRepository notificationRepository)
+    INotificationRepository notificationRepository,
+    ILogger<GetNotificationsQueryHandler> logger)
     : IRequestHandler<GetNotificationsQuery, Result<PagedResult<NotificationResponse>>>
 {
+
     public async Task<Result<PagedResult<NotificationResponse>>> Handle(
         GetNotificationsQuery request,
         CancellationToken cancellationToken)
@@ -92,6 +95,10 @@ public sealed class GetNotificationsQueryHandler(
         var (items, totalCount) = await notificationRepository.GetPagedAsync(filter, cancellationToken);
         var mapped = items.Select(NotificationResponse.FromEntity).ToList();
 
+        logger.LogInformation(
+            "Listed notifications for {UserId} | IsAdmin={IsAdmin} IsReadFilter={IsReadFilter} TypeFilter={TypeFilter} PageNumber={PageNumber} PageSize={PageSize} ReturnedCount={ReturnedCount} TotalCount={TotalCount}",
+            userId, isAdmin, request.IsRead, request.Type, request.PageNumber, request.PageSize, mapped.Count, totalCount);
+
         return new PagedResult<NotificationResponse>(mapped, request.PageNumber, request.PageSize, totalCount);
     }
 }
@@ -103,9 +110,11 @@ public sealed class MarkNotificationReadCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     INotificationRepository notificationRepository,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    ILogger<MarkNotificationReadCommandHandler> logger)
     : IRequestHandler<MarkNotificationReadCommand, Result<NotificationResponse>>
 {
+
     public async Task<Result<NotificationResponse>> Handle(
         MarkNotificationReadCommand request,
         CancellationToken cancellationToken)
@@ -124,6 +133,10 @@ public sealed class MarkNotificationReadCommandHandler(
         notificationRepository.Update(notification);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
+        logger.LogInformation(
+            "Notification {NotificationId} marked as read by {UserId} | Type={NotificationType}",
+            notification.Id, userId, notification.Type);
+
         return NotificationResponse.FromEntity(notification);
     }
 }
@@ -135,9 +148,11 @@ public sealed class DeleteNotificationCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     INotificationRepository notificationRepository,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    ILogger<DeleteNotificationCommandHandler> logger)
     : IRequestHandler<DeleteNotificationCommand, Result>
 {
+
     public async Task<Result> Handle(DeleteNotificationCommand request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
@@ -153,6 +168,10 @@ public sealed class DeleteNotificationCommandHandler(
 
         notificationRepository.SoftDelete(notification, userId, dateTimeProvider.UtcNow);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Notification {NotificationId} soft-deleted by {UserId} | Type={NotificationType}",
+            notification.Id, userId, notification.Type);
 
         return Result.Success();
     }

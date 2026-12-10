@@ -8,6 +8,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.GetExpenseById;
 
@@ -15,9 +16,11 @@ public sealed record GetExpenseByIdQuery(Guid ExpenseId) : IRequest<Result<Expen
 
 public sealed class GetExpenseByIdQueryHandler(
     ICurrentUserService currentUserService,
-    IExpenseRepository expenseRepository)
+    IExpenseRepository expenseRepository,
+    ILogger<GetExpenseByIdQueryHandler> logger)
     : IRequestHandler<GetExpenseByIdQuery, Result<ExpenseResponse>>
 {
+
     public async Task<Result<ExpenseResponse>> Handle(GetExpenseByIdQuery request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
@@ -31,7 +34,16 @@ public sealed class GetExpenseByIdQueryHandler(
                         currentUserService.IsInRole(StaticRoles.Admin);
 
         if (!canSeeAll && expense.RequestedByUserId != userId)
+        {
+            logger.LogWarning(
+                "Forbidden expense detail access: user {UserId} attempted to read expense {ExpenseId} owned by {OwnerUserId}",
+                userId, expense.Id, expense.RequestedByUserId);
             return Error.Forbidden("Sadece kendi harcama taleplerinizi görüntüleyebilirsiniz.");
+        }
+
+        logger.LogInformation(
+            "Retrieved expense {ExpenseId} for user {UserId} | Status={Status} ApprovalStage={ApprovalStage}",
+            expense.Id, userId, expense.Status, expense.ApprovalStage);
 
         return ExpenseResponse.FromEntity(expense);
     }

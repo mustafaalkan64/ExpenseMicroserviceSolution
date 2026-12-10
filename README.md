@@ -5,7 +5,8 @@
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 ![RabbitMQ 3.13](https://img.shields.io/badge/RabbitMQ-3.13%20Topic%20%2B%20DLQ-FF6600?style=flat-square&logo=rabbitmq&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-122%20Passing-2EA44F?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-127%20Passing-2EA44F?style=flat-square)
+![Serilog + Seq](https://img.shields.io/badge/Logging-Serilog%20%2B%20Seq-00A8E8?style=flat-square)
 
 Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Design (DDD)**, **CQRS (MediatR)**, **Vertical Slice Architecture (VSA)**, **Result Pattern** ve **Transactional Outbox Pattern** prensipleriyle **.NET 10** üzerinde geliştirilmiş mikroservis tabanlı kurumsal harcama ve asenkron bildirim platformu.
 
@@ -20,11 +21,11 @@ Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Des
 | --- | --- |
 | **Mikroservis & Veri İzolasyonu** | 2 bağımsız .NET 10 API (`ExpenseService :5001`, `NotificationService :5002`) + **Database-per-Service** (`expense_db`, `notification_db`) |
 | **Multi-Tenancy (`BR-1`, `TR-2`)** | Fail-closed EF Core Global Query Filter (`TenantId ?? Guid.Empty`) + JWT `tenant_id` claim + Keycloak `{tenantCode}:{email}` tekilliği |
-| **Kimlik & Yetkilendirme (`TR-10`, `TB-2`)** | Keycloak 26 RS256 JWKS, standart OIDC `sub` & `realm_access.roles` (mükerrer claim yok), Swagger OAuth2 PKCE, Keycloak Admin REST API |
+| **Kimlik & Yetkilendirme (`TR-10`, `TB-2`)** | Keycloak 26 RS256 JWKS, standart OIDC `sub` & `realm_access.roles` (mükerrer claim yok), Swagger OAuth2 PKCE, Polly korumalı Keycloak Admin API |
 | **Onay İş Akışı (`BR-4`)** | `<= 5.000 TRY` tek adım (`HR`), `> 5.000 TRY` sıralı iki adım (`HR -> Admin`), döviz çevrimi (`TRY`, `USD`, `EUR`), zorunlu red nedeni |
 | **Mesajlaşma & Dayanıklılık (`TR-7`, `TB-1`)** | Transactional Outbox Pattern + RabbitMQ Topic Exchange + **Exponential Backoff** (`2 sn -> 4 sn`, 3 deneme) + DLX/DLQ + Idempotent Consumer + Polly HTTP Enrichment |
-| **Hata & İzlenebilirlik (`TB-6`)** | Exception yerine **Result Pattern** (`RFC 7807 ProblemDetails`), uçtan uca `X-Correlation-Id`, Soft Delete + Audit Trail (`TR-3`) |
-| **Test Kapsamı (`TB-3`)** | **122 otomatik test** (`105` Unit + `17` `WebApplicationFactory<Program>` HTTP Integration) — dış bağımlılık olmadan izole çalışır |
+| **Hata & İzlenebilirlik (`TB-6`)** | Exception yerine **Result Pattern** (`RFC 7807 ProblemDetails`), **Serilog + Seq** merkezi structured logging, uçtan uca `X-Correlation-Id`, Soft Delete + Audit Trail (`TR-3`) |
+| **Test Kapsamı (`TB-3`)** | **127 otomatik test** (`110` Unit + `17` `WebApplicationFactory<Program>` HTTP Integration) — dış bağımlılık olmadan izole çalışır |
 
 ---
 
@@ -38,6 +39,7 @@ Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Des
    - [5.1 CQRS, MediatR Pipeline ve Result Pattern](#51-cqrs-mediatr-pipeline-ve-result-pattern)
    - [5.2 Sıralı Harcama Onay İş Akışı (State Machine)](#52-sıralı-harcama-onay-iş-akışı-state-machine)
    - [5.3 Multi-Tenancy, Soft Delete ve Güvenlik](#53-multi-tenancy-soft-delete-ve-güvenlik)
+   - [5.4 Merkezi Structured Logging (Serilog + Seq)](#54-merkezi-structured-logging-serilog--seq)
 6. [Transactional Outbox, RabbitMQ ve Retry / DLQ Topolojisi](#6-transactional-outbox-rabbitmq-ve-retry--dlq-topolojisi)
    - [6.1 Uçtan Uca Olay Yaşam Döngüsü](#61-uçtan-uca-olay-yaşam-döngüsü)
    - [6.2 RabbitMQ Exchange, Exponential Backoff Retry ve Dead-Letter Queue](#62-rabbitmq-exchange-exponential-backoff-retry-ve-dead-letter-queue)
@@ -58,7 +60,7 @@ Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Des
 docker compose up --build
 
 # Mevcut kurulumda git pull sonrası verileri koruyarak güncelleme
-docker compose up -d --build --force-recreate keycloak expense-service notification-service
+docker compose up -d --build --force-recreate keycloak seq expense-service notification-service
 
 # Tamamen temiz başlangıç (tüm DB volume'larını sıfırlar)
 docker compose down -v && docker compose up --build
@@ -72,6 +74,7 @@ docker compose down -v && docker compose up --build
 | **NotificationService Swagger UI** | `http://localhost:5002/swagger` | Bearer JWT veya Keycloak OAuth2 PKCE |
 | **Keycloak Admin Console** | `http://localhost:8090` | `admin` / `admin` — Realm: `izometri` |
 | **RabbitMQ Management UI** | `http://localhost:15674` | `guest` / `guest` |
+| **Seq Structured Log UI** | `http://localhost:5341` | Merkezi Serilog log arama & CorrelationId takibi (kimliksiz dev modu) |
 | **PostgreSQL 16** | `localhost:5435` | `postgres` / `postgres` (`expense_db`, `notification_db`) |
 
 ### Lokal .NET 10 SDK ile Derleme ve Test
@@ -96,6 +99,7 @@ flowchart TB
 
     subgraph Docker["Docker Compose Agi"]
         KC["Keycloak 26 OIDC - :8090\nRealm: izometri - RS256 JWKS - Admin REST API"]
+        SEQ["Seq 2024.3 - :5341\nMerkezi Serilog Structured Log UI"]
 
         subgraph ExpSvc["izometri-expense-service - :5001"]
             ExpApi["ExpenseService.Api\nAuth, Users, Expenses, Internal API"]
@@ -125,8 +129,10 @@ flowchart TB
     Client -->|"HTTP + Bearer JWT + X-Correlation-Id"| NotifApi
     Client -.->|"OAuth2 PKCE Login"| KC
 
-    ExpApi -->|"Token Grant & Admin API"| KC
+    ExpApi -->|"Token Grant & Admin API - Polly v8"| KC
     NotifApi -.->|"JWKS Public Key Dogrulama"| KC
+    ExpSvc -.->|"Serilog Structured Logs"| SEQ
+    NotifSvc -.->|"Serilog Structured Logs"| SEQ
 
     ExpApi -->|"EF Core + Global Filters + Outbox"| ExpDb
     OutboxWorker -->|"Pending Outbox Okuma"| ExpDb
@@ -151,6 +157,7 @@ flowchart TB
 | `izometri-postgres` | `postgres:16-alpine` | `5435 -> 5432` | `pg_isready -U postgres` | İlk açılışta `expense_db` ve `notification_db` oluşturur (`postgres_data` kalıcı volume). |
 | `izometri-rabbitmq` | `rabbitmq:3.13-management-alpine` | `5674 -> 5672` / `15674 -> 15672` | `rabbitmq-diagnostics -q ping` | Ana Topic Exchange, Exponential Backoff retry kuyrukları (`2 sn -> 4 sn`), DLX/DLQ ve yönetim arayüzü. |
 | `izometri-keycloak` | `quay.io/keycloak/keycloak:26.0` | `8090 -> 8080` | `/.well-known/openid-configuration` | `izometri-realm.json` ile otomatik import: 3 rol, 2 client, 9 kullanıcı, RS256 JWKS. |
+| `izometri-seq` | `datalust/seq:2024.3` | `5341 -> 80` | `seq_data` kalıcı volume | Merkezi **Serilog + Seq** yapılandırılmış log toplama ve sorgulama arayüzü. |
 | `izometri-expense-service` | Multi-stage `.NET 10` | `5001 -> 8080` | `postgres`, `rabbitmq`, `keycloak` | Harcama yaşam döngüsü, onay/red, Outbox worker ve Keycloak login/Admin API proxy. |
 | `izometri-notification-service` | Multi-stage `.NET 10` | `5002 -> 8080` | `postgres`, `rabbitmq`, `keycloak`, `expense-service` | RabbitMQ tüketimi, Polly HTTP detay zenginleştirme ve bildirim API'si. |
 
@@ -209,7 +216,7 @@ flowchart TB
     end
 
     subgraph Blocks["BuildingBlocks - Paylasilan Cekirdek"]
-        BBI["BuildingBlocks.Infrastructure\nBaseDbContext | Interceptors | Middlewares\nRabbitMQ Provider | Keycloak OIDC & Swagger"]
+        BBI["BuildingBlocks.Infrastructure\nBaseDbContext | Interceptors | Middlewares\nSerilog + Seq | RabbitMQ | Keycloak OIDC & Swagger"]
         BBA["BuildingBlocks.Application\nLogging & Validation Behaviors | ResultExtensions\nIEndpoint | PagedResult | SecurityConstants"]
         BBC["BuildingBlocks.Contracts\nIntegration Events | InternalExpenseDetailDto\nRabbitMqConstants"]
         BBD["BuildingBlocks.Domain\nEntity | AggregateRoot | ValueObject\nResult / Error | IGenericRepository | IUnitOfWork"]
@@ -240,21 +247,21 @@ ExpenseMicroserviceSolution/
 │   │   ├── BuildingBlocks.Domain/            # Entity, AggregateRoot, ValueObject, Result/Error, IGenericRepository, IUnitOfWork
 │   │   ├── BuildingBlocks.Application/       # LoggingBehavior, ValidationBehavior, ToHttpResult, IEndpoint, PagedResult, Policies
 │   │   ├── BuildingBlocks.Contracts/         # ExpenseCreated/Approved/RejectedIntegrationEvent, InternalExpenseDetailDto, Constants
-│   │   └── BuildingBlocks.Infrastructure/    # BaseDbContext (Global Filters), Interceptors, Middlewares, RabbitMQ, Keycloak OIDC
+│   │   └── BuildingBlocks.Infrastructure/    # BaseDbContext (Global Filters), Interceptors, Middlewares, Serilog+Seq, RabbitMQ, Keycloak OIDC
 │   └── Services/
 │       ├── ExpenseService/
 │       │   ├── ExpenseService.Domain/        # Tenant, ExpenseRequest, Money, EmailAddress, ExpenseDescription, RejectionReason, Events
 │       │   ├── ExpenseService.Application/   # Features/{Auth, Users, Expenses}/* (Vertical Slices)
-│       │   ├── ExpenseService.Infrastructure/# ExpenseDbContext, Migrations, Repositories, Outbox, KeycloakIdentityProviderService, Seed
-│       │   └── ExpenseService.Api/           # Thin Host Program.cs, Swagger OAuth2/Bearer, Dockerfile
+│       │   ├── ExpenseService.Infrastructure/# ExpenseDbContext, Migrations, Repositories, Outbox, Keycloak+Polly, Seed
+│       │   └── ExpenseService.Api/           # Thin Host Program.cs, Serilog+Seq, Swagger OAuth2/Bearer, Dockerfile
 │       └── NotificationService/
 │           ├── NotificationService.Domain/         # Notification Aggregate, Enums, INotificationRepository
 │           ├── NotificationService.Application/    # Features/Events/ProcessExpenseEvents, Features/Notifications/ManageNotifications
-│           ├── NotificationService.Infrastructure/ # NotificationDbContext, Migrations, RabbitMQ Consumer + Retry/DLQ, ExpenseApiClient
-│           └── NotificationService.Api/            # Thin Host Program.cs, Swagger OAuth2/Bearer, Dockerfile
+│           ├── NotificationService.Infrastructure/ # NotificationDbContext, Migrations, RabbitMQ Exponential Retry/DLQ, ExpenseApiClient
+│           └── NotificationService.Api/            # Thin Host Program.cs, Serilog+Seq, Swagger OAuth2/Bearer, Dockerfile
 └── tests/
-    ├── ExpenseService.UnitTests/             # 78 birim testi (Domain, Result, Handlers, Multi-Tenancy, Soft Delete, Outbox, OIDC)
-    ├── NotificationService.UnitTests/        # 18 birim testi (Event Handlers, Idempotency, Fallback, Retry/DLQ, Isolation)
+    ├── ExpenseService.UnitTests/             # 83 birim testi (Domain, Result, Handlers, Multi-Tenancy, Soft Delete, Outbox, OIDC, Logging)
+    ├── NotificationService.UnitTests/        # 27 birim testi (Event Handlers, Idempotency, Fallback, Exponential Retry/DLQ, Isolation)
     ├── ExpenseService.IntegrationTests/      # 13 HTTP entegrasyon testi (WebApplicationFactory<Program>)
     └── NotificationService.IntegrationTests/ # 4 HTTP entegrasyon testi (WebApplicationFactory<Program>)
 ```
@@ -269,14 +276,15 @@ Her özellik `Features/<Modül>/<Özellik>/` altında tek bir **Vertical Slice**
 
 ```mermaid
 flowchart LR
-    Req["HTTP Istegi"] --> Corr["CorrelationIdMiddleware\nX-Correlation-Id"]
-    Corr --> Ex["GlobalExceptionMiddleware\nBozuk JSON -> 400 | 500 Agi"]
-    Ex --> Auth["Keycloak RS256 AuthN\n+ Policy AuthZ"]
-    Auth --> Ep["Minimal API Endpoint"]
-    Ep --> Log["1. LoggingBehavior\nSure, TenantId, UserId"]
+    Req["HTTP Istegi"] --> Corr["CorrelationIdMiddleware\nLogContext: CorrelationId"]
+    Corr --> ReqLog["Serilog Request Logging\nStatusCode, Elapsed -> Seq"]
+    ReqLog --> Ex["GlobalExceptionMiddleware\n4xx Warning | 5xx Error"]
+    Ex --> Auth["Keycloak RS256 AuthN\n+ LogContextEnrichment"]
+    Auth --> AuthZ["Policy AuthZ\n+ Minimal API Endpoint"]
+    AuthZ --> Log["1. LoggingBehavior\nCommand/Query + ElapsedMs"]
     Log --> Val["2. ValidationBehavior\nFluentValidation"]
     Val -->|"Gecersiz"| Err400["Result.Failure\nError.Validation -> 400"]
-    Val -->|"Gecerli"| Hnd["3. Command / Query Handler\nDomain + Repo + UoW"]
+    Val -->|"Gecerli"| Hnd["3. Command / Query Handler\nDomain + Structured Logs"]
     Hnd --> Map["result.ToHttpResult\n200/201/204 veya ProblemDetails"]
 ```
 
@@ -330,6 +338,27 @@ stateDiagram-v2
   - `ValidIssuers` hem container içi (`http://keycloak:8080/realms/izometri`) hem tarayıcı (`http://localhost:8090/realms/izometri`) issuer'larını kabul eder.
   - Token'da mükerrer `user_id` veya kök `roles` claim'i üretilmez; kullanıcı kimliği standart **`sub`**, roller ise standart **`realm_access.roles`** alanından yalnızca statik uygulama rolleri (`Admin`, `HR`, `Personel`) filtrelenerek `ClaimTypes.Role` olarak map edilir.
   - Tenant bazlı e-posta tekilliği Keycloak'ta `duplicateEmailsAllowed: true` ve `{tenantCode}:{email}` kullanıcı adı formatı (örn. `acme:ortak@izometri.com`, `beta:ortak@izometri.com`) ile sağlanır.
+  - `KeycloakIdentityProviderService`, **Polly v8** (`AttemptTimeout = 5 sn`, `TotalRequestTimeout = 12 sn`, `MaxRetryAttempts = 2` Exponential+Jitter, `POST /users` hariç idempotent-safe retry ve Circuit Breaker) ile korunur.
+
+---
+
+### 5.4 Merkezi Structured Logging (Serilog + Seq)
+
+Her iki mikroservis, `BuildingBlocks.Infrastructure.Logging.SerilogExtensions` üzerinden tüm logları yapılandırılmış JSON alanlarıyla hem konsola hem de merkezi **Seq** sunucusuna (`http://localhost:5341`) gönderir:
+
+- **Otomatik `LogContext` Zenginleştirmesi:**
+  - `CorrelationIdMiddleware` -> `CorrelationId`, `RequestMethod`, `RequestPath`
+  - `LogContextEnrichmentMiddleware` (`UseAuthentication()` sonrası) -> `TenantId`, `UserId`, `UserEmail`, `UserRoles`
+  - `OutboxProcessorService` & `ExpenseEventsConsumerService` -> Asenkron arka plan loglarında da aynı `CorrelationId` ve `TenantId` taşınır.
+- **Katman Bazlı Yapılandırılmış Loglar:**
+  - **HTTP Özeti (`UseStructuredRequestLogging`):** `StatusCode`, `Elapsed`, `EndpointName`, `ClientIp` (`5xx -> Error`, `4xx -> Warning`, `/health -> Debug`).
+  - **CQRS Pipeline (`LoggingBehavior`):** `RequestKind` (`Command`/`Query`), `RequestName`, `ElapsedMs`, başarısız `Result` dönüşlerinde `ErrorType` / `ErrorCode` (`LogWarning`).
+  - **Command & Query Handler'ları:** Tüm harcama, onay/red, kullanıcı, login ve bildirim handler'larında standart `ILogger<THandler>` ile iş olayı logları (`ExpenseId`, `AmountInTry`, `ApprovalStage`, `TotalCount` vb.; şifre gibi hassas alanlar loglanmaz).
+  - **Merkezi İstisna Logları (`GlobalExceptionMiddleware`):** `ExceptionType`, `StatusCode`, `ErrorTitle`, `RequestMethod`, `RequestPath`, `QueryString`, `ClientIp` (`5xx -> Error`, `4xx -> Warning`).
+- **Örnek Seq Filtreleri (`http://localhost:5341`):**
+  - `CorrelationId = '<id>'` — İki mikroservis + Outbox + RabbitMQ boyunca tek bir isteği uçtan uca izleme
+  - `Service = 'ExpenseService' and RequestKind = 'Command'` — Yalnızca yazma komutlarını filtreleme
+  - `@Level in ['Warning', 'Error']` — Hata, validasyon ve yetki ihlallerini inceleme
 
 ---
 
@@ -623,14 +652,14 @@ erDiagram
 | **BR-2 / TR-4** | Rol Tabanlı Yetkilendirme | Keycloak statik roller (`Admin`, `HR`, `Personel`), çoklu rol desteği, `AdminOnly` / `HrOrAdmin` / `PersonelOrAdmin` / `AuthenticatedUser` |
 | **BR-3** | Harcama Talebi | `ExpenseCategory`, `Money` VO (`TRY`/`USD`/`EUR`), `ExpenseDescription` (20–1000 karakter), `Draft -> Pending -> Approved / Rejected` |
 | **BR-4** | Sıralı Onay Süreci | `<= 5.000 TRY` HR tek onay; `> 5.000 TRY` HR (`PendingAdmin`) -> Admin; zorunlu `RejectionReason` (10–500 karakter) |
-| **BR-5 / TR-7** | Asenkron + Senkron İletişim | RabbitMQ Topic Exchange + 3-deneme Retry/DLQ + `NotificationService -> ExpenseService` Polly HTTP zenginleştirme ve fallback |
+| **BR-5 / TR-7** | Asenkron + Senkron İletişim | RabbitMQ Topic Exchange + Exponential Backoff (`2 sn -> 4 sn`, 3 deneme) + DLX/DLQ + `NotificationService -> ExpenseService` Polly v8 HTTP zenginleştirme ve fallback |
 | **BR-6** | Sorgulama & Sayfalama | Personel yalnız kendi kayıtları, HR/Admin tüm tenant; `status`, `category`, `fromDate`, `toDate` filtreleri + `PagedResult<T>` |
 | **TR-1 / TR-5** | Mikroservis & Onion Architecture | 2 bağımsız API, Database-per-Service, `Domain -> Application -> Infrastructure -> Api`, `BuildingBlocks`, VSA |
 | **TR-3** | Soft Delete & Audit | `AuditAndSoftDeleteInterceptor` (fiziksel silmeyi engeller), `!IsDeleted` Global Query Filter, Keycloak pasife alma + audit attribute |
 | **TR-6 / TR-8 / TR-9** | Repo, UoW, Validation, EF Core | `IGenericRepository<T>`, `EfUnitOfWork`, Result-aware `ValidationBehavior`, EF Core 10 + Npgsql Code-First Migrations |
-| **TR-10 / TB-2** | Keycloak OAuth 2.0 / OIDC | Keycloak 26 RS256 JWKS, standart `sub` + `realm_access.roles`, Swagger OAuth2 PKCE, Keycloak Admin API |
+| **TR-10 / TB-2** | Keycloak OAuth 2.0 / OIDC | Keycloak 26 RS256 JWKS, standart `sub` + `realm_access.roles`, Swagger OAuth2 PKCE, Polly v8 korumalı Keycloak Admin API |
 | **TB-1** | Transactional Outbox | `OutboxDomainEventsInterceptor` (atomik kayıt) + `OutboxProcessorService` (polling + retry) |
-| **TB-3 / TB-4 / TB-5 / TB-6** | Test, Docker, Swagger, Logging | 113 Unit + Integration testi, Docker Compose, Swagger OAuth2/JWT, `CorrelationIdMiddleware` & `LoggingBehavior` |
+| **TB-3 / TB-4 / TB-5 / TB-6** | Test, Docker, Swagger, Logging | **127** Unit + Integration testi, Docker Compose (+ Seq), Swagger OAuth2/JWT, **Serilog + Seq** merkezi structured logging & uçtan uca `X-Correlation-Id` |
 
 ---
 
@@ -644,6 +673,7 @@ erDiagram
 | **ORM & Veritabanı** | `Microsoft.EntityFrameworkCore` / `Npgsql.EntityFrameworkCore.PostgreSQL` | `10.0.3` |
 | **Kimlik & API Docs** | `Microsoft.AspNetCore.Authentication.JwtBearer` / `Swashbuckle.AspNetCore` | `10.0.14` / `10.3.1` |
 | **Mesajlaşma & Dayanıklılık** | `RabbitMQ.Client` / `Microsoft.Extensions.Http.Resilience` | `7.0.0` / `9.0.0` |
+| **Structured Logging** | `Serilog.AspNetCore` / `Serilog.Sinks.Seq` / `Serilog.Enrichers.Environment` | `9.0.0` / `9.0.0` / `3.0.1` |
 | **Test** | `xUnit` / `Moq` / `FluentAssertions` / `EF Core InMemory` / `AspNetCore.Mvc.Testing` | `2.9.3` / `4.20.72` / `6.12.0` / `10.0.7` / `10.0.14` |
 
 ### Kritik Yapılandırma Anahtarları
@@ -656,13 +686,14 @@ erDiagram
 | `InternalAuth:ApiKey` | `izometri-internal-service-secret-key-2026` |
 | `Services:ExpenseServiceBaseUrl` | Lokal: `http://localhost:5001` / Docker: `http://expense-service:8080` |
 | `RabbitMq:*` | `HostName`, `Port`, `UserName`, `Password`, `VirtualHost`, `ConsumerMaxRetryAttempts` (`3`), `ConsumerBaseRetryDelayMs` (`2000`), `ConsumerMaxRetryDelayMs` (`60000`) |
+| `Seq:ServerUrl` | Lokal: `http://localhost:5341` / Docker: `http://seq:80` |
 | `CurrencyRates:USD` / `EUR` | `35.0` / `38.0` |
 
-### Otomatik Test Paketi (`dotnet test IzometriCase.sln` — 122 Test)
+### Otomatik Test Paketi (`dotnet test IzometriCase.sln` — 127 Test)
 
 | Test Projesi | Tür | Adet | Kapsam |
 | --- | --- | :-: | --- |
-| `tests/ExpenseService.UnitTests` | Unit | **78** | Result Pattern, `ValidationBehavior`, Value Object sınır değerleri, `<=5.000` / `>5.000 TRY` ve USD/EUR onay akışı, çoklu rol, CQRS handler'lar, fail-closed Multi-Tenancy, Soft Delete, Outbox atomikliği, `KeycloakClaimsMapper` |
+| `tests/ExpenseService.UnitTests` | Unit | **83** | Result Pattern, `ValidationBehavior`, `LoggingBehavior` & `GlobalExceptionMiddleware` structured logging, Value Object sınır değerleri, `<=5.000` / `>5.000 TRY` ve USD/EUR onay akışı, çoklu rol, CQRS handler'lar, fail-closed Multi-Tenancy, Soft Delete, Outbox atomikliği, `KeycloakClaimsMapper` ve idempotent-safe Polly kuralları |
 | `tests/NotificationService.UnitTests` | Unit | **27** | Event handler'ları, Exponential Backoff (`2 sn -> 4 sn -> ... -> 60 sn cap`) `ConsumerRetryPolicy`, HTTP zenginleştirme & fallback, `SourceEventId` idempotency, okundu işaretleme, rol/tenant izolasyonu ve soft delete |
 | `tests/ExpenseService.IntegrationTests` | Integration | **13** | `WebApplicationFactory<Program>` ile tam HTTP pipeline: `/health`, `X-Correlation-Id`, bozuk JSON (`400`), validasyon, Keycloak-only `/api/auth/login` & `/api/users` CRUD, `PersonelOrAdmin` (`HR -> 403`), onay/red + Outbox, multi-tenant izolasyon, internal API Key |
 | `tests/NotificationService.IntegrationTests` | Integration | **4** | `WebApplicationFactory<Program>` ile `/health`, `401`, pagination validasyon (`400`), event işleme + idempotency + fallback, HR/Personel/Admin erişim kuralları (`403`/`404`), `PATCH /read`, soft delete |

@@ -11,6 +11,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.GetExpenses;
 
@@ -37,9 +38,11 @@ public sealed class GetExpensesQueryValidator : AbstractValidator<GetExpensesQue
 
 public sealed class GetExpensesQueryHandler(
     ICurrentUserService currentUserService,
-    IExpenseRepository expenseRepository)
+    IExpenseRepository expenseRepository,
+    ILogger<GetExpensesQueryHandler> logger)
     : IRequestHandler<GetExpensesQuery, Result<PagedResult<ExpenseResponse>>>
 {
+
     public async Task<Result<PagedResult<ExpenseResponse>>> Handle(GetExpensesQuery request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
@@ -60,6 +63,11 @@ public sealed class GetExpensesQueryHandler(
 
         var (items, totalCount) = await expenseRepository.GetPagedAsync(filter, cancellationToken);
         var mapped = items.Select(ExpenseResponse.FromEntity).ToList();
+
+        logger.LogInformation(
+            "Listed expenses for {UserId} | Scope={Scope} StatusFilter={StatusFilter} CategoryFilter={CategoryFilter} PageNumber={PageNumber} PageSize={PageSize} ReturnedCount={ReturnedCount} TotalCount={TotalCount}",
+            userId, canSeeAllInTenant ? "TenantAll" : "OwnOnly", request.Status, request.Category,
+            request.PageNumber, request.PageSize, mapped.Count, totalCount);
 
         return new PagedResult<ExpenseResponse>(mapped, request.PageNumber, request.PageSize, totalCount);
     }

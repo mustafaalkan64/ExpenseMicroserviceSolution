@@ -12,6 +12,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.UpdateExpense;
 
@@ -47,9 +48,11 @@ public sealed class UpdateExpenseCommandHandler(
     ICurrentUserService currentUserService,
     ICurrencyConverter currencyConverter,
     IExpenseRepository expenseRepository,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    ILogger<UpdateExpenseCommandHandler> logger)
     : IRequestHandler<UpdateExpenseCommand, Result<ExpenseResponse>>
 {
+
     public async Task<Result<ExpenseResponse>> Handle(UpdateExpenseCommand request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
@@ -81,6 +84,10 @@ public sealed class UpdateExpenseCommandHandler(
 
         expenseRepository.Update(expense);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Draft expense {ExpenseId} updated by {UserId} | Category={Category} Amount={Amount} Currency={Currency} AmountInTry={AmountInTry}",
+            expense.Id, userId, expense.Category, expense.Money.Amount, expense.Money.Currency, expense.AmountInTry);
 
         return ExpenseResponse.FromEntity(expense);
     }

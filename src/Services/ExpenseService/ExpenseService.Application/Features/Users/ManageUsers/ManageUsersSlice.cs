@@ -9,6 +9,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Users.ManageUsers;
 
@@ -17,9 +18,11 @@ public sealed record GetUsersQuery : IRequest<Result<IReadOnlyList<UserResponse>
 
 public sealed class GetUsersQueryHandler(
     ITenantContext tenantContext,
-    IIdentityProviderService identityProviderService)
+    IIdentityProviderService identityProviderService,
+    ILogger<GetUsersQueryHandler> logger)
     : IRequestHandler<GetUsersQuery, Result<IReadOnlyList<UserResponse>>>
 {
+
     public async Task<Result<IReadOnlyList<UserResponse>>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
     {
         if (tenantContext.TenantId is not { } tenantId || tenantId == Guid.Empty)
@@ -32,6 +35,10 @@ public sealed class GetUsersQueryHandler(
         IReadOnlyList<UserResponse> mapped = usersResult.Value
             .Select(UserResponse.FromIdentity)
             .ToList();
+
+        logger.LogInformation(
+            "Fetched {UserCount} active Keycloak users for tenant {TenantId}",
+            mapped.Count, tenantId);
 
         return Result.Success(mapped);
     }
@@ -55,9 +62,11 @@ public sealed class UpdateUserRolesCommandValidator : AbstractValidator<UpdateUs
 
 public sealed class UpdateUserRolesCommandHandler(
     ITenantContext tenantContext,
-    IIdentityProviderService identityProviderService)
+    IIdentityProviderService identityProviderService,
+    ILogger<UpdateUserRolesCommandHandler> logger)
     : IRequestHandler<UpdateUserRolesCommand, Result<UserResponse>>
 {
+
     public async Task<Result<UserResponse>> Handle(UpdateUserRolesCommand request, CancellationToken cancellationToken)
     {
         if (tenantContext.TenantId is not { } tenantId || tenantId == Guid.Empty)
@@ -72,6 +81,10 @@ public sealed class UpdateUserRolesCommandHandler(
         if (idpResult.IsFailure)
             return idpResult.Error;
 
+        logger.LogInformation(
+            "Updated roles for user {TargetUserId} in tenant {TenantId} to {Roles}",
+            request.UserId, tenantId, idpResult.Value.Roles);
+
         return UserResponse.FromIdentity(idpResult.Value);
     }
 }
@@ -83,9 +96,11 @@ public sealed class DeleteUserCommandHandler(
     ITenantContext tenantContext,
     IIdentityProviderService identityProviderService,
     ICurrentUserService currentUserService,
-    IDateTimeProvider dateTimeProvider)
+    IDateTimeProvider dateTimeProvider,
+    ILogger<DeleteUserCommandHandler> logger)
     : IRequestHandler<DeleteUserCommand, Result>
 {
+
     public async Task<Result> Handle(DeleteUserCommand request, CancellationToken cancellationToken)
     {
         if (tenantContext.TenantId is not { } tenantId || tenantId == Guid.Empty)
@@ -94,12 +109,21 @@ public sealed class DeleteUserCommandHandler(
         if (currentUserService.UserId == request.UserId)
             return Error.Failure("cannot_delete_self", "Kendi kullanıcı hesabınızı silemezsiniz.");
 
-        return await identityProviderService.DisableUserAsync(
+        var result = await identityProviderService.DisableUserAsync(
             request.UserId,
             tenantId,
             currentUserService.UserId,
             dateTimeProvider.UtcNow,
             cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            logger.LogInformation(
+                "Soft-deleted (disabled) user {TargetUserId} in tenant {TenantId} by {ActorUserId}",
+                request.UserId, tenantId, currentUserService.UserId);
+        }
+
+        return result;
     }
 }
 

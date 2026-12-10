@@ -64,12 +64,14 @@ Use this skill to preserve Clean Architecture, DDD richness, fail-closed Multi-T
   - `POST /api/auth/login` delegates to Keycloak Token Endpoint; `GET/POST/PUT/DELETE /api/users` operate directly against Keycloak Admin REST API via `IIdentityProviderService` (`KeycloakIdentityProviderService`).
 
 Maintain exact middleware order in both `Program.cs` files:
-1. `CorrelationIdMiddleware` (must be first so every log and error carries `X-Correlation-Id`)
-2. `GlobalExceptionMiddleware`
-3. `UseSwagger()` / `UseSwaggerUI()`
-4. `UseAuthentication()`
-5. `UseAuthorization()`
-6. `MapGet("/health", ...)` & `MapEndpoints()`
+1. `CorrelationIdMiddleware` (must be first so every log and error carries `X-Correlation-Id` in Serilog `LogContext`)
+2. `UseStructuredRequestLogging()` (Serilog HTTP request logging enriched with `CorrelationId`, `TenantId`, `UserId`, `EndpointName`)
+3. `GlobalExceptionMiddleware` (structured error/warning logs + RFC 7807 `ProblemDetails`)
+4. `UseSwagger()` / `UseSwaggerUI()`
+5. `UseAuthentication()`
+6. `LogContextEnrichmentMiddleware` (pushes authenticated `TenantId`, `UserId`, `UserEmail`, `UserRoles` into Serilog `LogContext`)
+7. `UseAuthorization()`
+8. `MapGet("/health", ...)` & `MapEndpoints()`
 
 ## 5. Architecture Review Checklist
 

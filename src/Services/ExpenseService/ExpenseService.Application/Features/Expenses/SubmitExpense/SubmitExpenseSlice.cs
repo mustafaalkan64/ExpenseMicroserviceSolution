@@ -9,6 +9,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.SubmitExpense;
 
@@ -18,9 +19,11 @@ public sealed class SubmitExpenseCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    ILogger<SubmitExpenseCommandHandler> logger)
     : IRequestHandler<SubmitExpenseCommand, Result<ExpenseResponse>>
 {
+
     public async Task<Result<ExpenseResponse>> Handle(SubmitExpenseCommand request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
@@ -41,6 +44,10 @@ public sealed class SubmitExpenseCommandHandler(
 
         expenseRepository.Update(expense);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Expense {ExpenseId} submitted for approval by {UserId} | Status={Status} ApprovalStage={ApprovalStage} AmountInTry={AmountInTry}",
+            expense.Id, userId, expense.Status, expense.ApprovalStage, expense.AmountInTry);
 
         return ExpenseResponse.FromEntity(expense);
     }

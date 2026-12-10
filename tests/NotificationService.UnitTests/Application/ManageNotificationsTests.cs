@@ -3,6 +3,7 @@ using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
 using BuildingBlocks.Domain.Results;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NotificationService.Application.Features.Notifications.ManageNotifications;
 using NotificationService.Domain.Entities;
@@ -38,7 +39,8 @@ public sealed class ManageNotificationsTests
         repo.Setup(x => x.GetByIdAsync(notif.Id, It.IsAny<CancellationToken>())).ReturnsAsync(notif);
 
         var uow = new Mock<IUnitOfWork>();
-        var handler = new MarkNotificationReadCommandHandler(currentUser.Object, clock.Object, repo.Object, uow.Object);
+        var handler = new MarkNotificationReadCommandHandler(
+            currentUser.Object, clock.Object, repo.Object, uow.Object, NullLogger<MarkNotificationReadCommandHandler>.Instance);
 
         var firstResult = await handler.Handle(new MarkNotificationReadCommand(notif.Id), CancellationToken.None);
         firstResult.IsSuccess.Should().BeTrue();
@@ -65,7 +67,8 @@ public sealed class ManageNotificationsTests
         repo.Setup(x => x.GetByIdAsync(notif.Id, It.IsAny<CancellationToken>())).ReturnsAsync(notif);
 
         var uow = new Mock<IUnitOfWork>();
-        var handler = new MarkNotificationReadCommandHandler(currentUser.Object, Mock.Of<IDateTimeProvider>(), repo.Object, uow.Object);
+        var handler = new MarkNotificationReadCommandHandler(
+            currentUser.Object, Mock.Of<IDateTimeProvider>(), repo.Object, uow.Object, NullLogger<MarkNotificationReadCommandHandler>.Instance);
 
         var result = await handler.Handle(new MarkNotificationReadCommand(notif.Id), CancellationToken.None);
 
@@ -92,7 +95,7 @@ public sealed class ManageNotificationsTests
         repo.Setup(x => x.GetByIdAsync(notif.Id, It.IsAny<CancellationToken>())).ReturnsAsync(notif);
 
         var handler = new MarkNotificationReadCommandHandler(
-            currentUser.Object, clock.Object, repo.Object, Mock.Of<IUnitOfWork>());
+            currentUser.Object, clock.Object, repo.Object, Mock.Of<IUnitOfWork>(), NullLogger<MarkNotificationReadCommandHandler>.Instance);
 
         var result = await handler.Handle(new MarkNotificationReadCommand(notif.Id), CancellationToken.None);
 
@@ -111,7 +114,7 @@ public sealed class ManageNotificationsTests
             .ReturnsAsync((Notification?)null);
 
         var handler = new DeleteNotificationCommandHandler(
-            currentUser.Object, Mock.Of<IDateTimeProvider>(), repo.Object, Mock.Of<IUnitOfWork>());
+            currentUser.Object, Mock.Of<IDateTimeProvider>(), repo.Object, Mock.Of<IUnitOfWork>(), NullLogger<DeleteNotificationCommandHandler>.Instance);
 
         var result = await handler.Handle(new DeleteNotificationCommand(Guid.NewGuid()), CancellationToken.None);
 
@@ -139,7 +142,8 @@ public sealed class ManageNotificationsTests
         repo.Setup(x => x.GetByIdAsync(notif.Id, It.IsAny<CancellationToken>())).ReturnsAsync(notif);
 
         var uow = new Mock<IUnitOfWork>();
-        var handler = new DeleteNotificationCommandHandler(currentUser.Object, clock.Object, repo.Object, uow.Object);
+        var handler = new DeleteNotificationCommandHandler(
+            currentUser.Object, clock.Object, repo.Object, uow.Object, NullLogger<DeleteNotificationCommandHandler>.Instance);
 
         var result = await handler.Handle(new DeleteNotificationCommand(notif.Id), CancellationToken.None);
 

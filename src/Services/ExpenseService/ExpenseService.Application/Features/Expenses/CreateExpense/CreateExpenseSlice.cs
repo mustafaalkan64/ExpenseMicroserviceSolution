@@ -13,6 +13,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.CreateExpense;
 
@@ -50,9 +51,11 @@ public sealed class CreateExpenseCommandHandler(
     ICurrencyConverter currencyConverter,
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    ILogger<CreateExpenseCommandHandler> logger)
     : IRequestHandler<CreateExpenseCommand, Result<ExpenseResponse>>
 {
+
     public async Task<Result<ExpenseResponse>> Handle(CreateExpenseCommand request, CancellationToken cancellationToken)
     {
         if (tenantContext.TenantId is not { } tenantId || tenantId == Guid.Empty)
@@ -103,6 +106,11 @@ public sealed class CreateExpenseCommandHandler(
 
         await expenseRepository.AddAsync(expense, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Expense {ExpenseId} created by {UserId} in tenant {TenantId} | Category={Category} Amount={Amount} Currency={Currency} AmountInTry={AmountInTry} Status={Status} ApprovalStage={ApprovalStage} RequiresAdminApproval={RequiresAdminApproval}",
+            expense.Id, userId, tenantId, expense.Category, expense.Money.Amount, expense.Money.Currency,
+            expense.AmountInTry, expense.Status, expense.ApprovalStage, expense.RequiresAdminApproval);
 
         return ExpenseResponse.FromEntity(expense);
     }

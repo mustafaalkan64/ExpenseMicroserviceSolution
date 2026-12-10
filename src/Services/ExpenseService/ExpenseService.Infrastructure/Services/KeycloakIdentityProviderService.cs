@@ -10,6 +10,8 @@ using BuildingBlocks.Infrastructure.Security;
 using ExpenseService.Domain.Repositories;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Polly.CircuitBreaker;
+using Polly.Timeout;
 
 namespace ExpenseService.Infrastructure.Services;
 
@@ -23,6 +25,12 @@ public sealed class KeycloakIdentityProviderService(
 
     public static string BuildUsername(string tenantCode, string email) =>
         $"{tenantCode.Trim().ToLowerInvariant()}:{email.Trim().ToLowerInvariant()}";
+
+    public static bool IsNonIdempotentUserCreation(HttpRequestMessage? request) =>
+        request is not null &&
+        request.Method == HttpMethod.Post &&
+        request.RequestUri is not null &&
+        request.RequestUri.AbsolutePath.TrimEnd('/').EndsWith("/users", StringComparison.OrdinalIgnoreCase);
 
     public async Task<Result<IdentityLoginResult>> LoginAsync(
         string tenantCode,
@@ -81,7 +89,7 @@ public sealed class KeycloakIdentityProviderService(
                 payload.ExpiresIn,
                 payload.TokenType ?? "Bearer");
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or BrokenCircuitException or TimeoutRejectedException)
         {
             logger.LogError(ex, "Unable to reach Keycloak token endpoint at {TokenUrl}", tokenUrl);
             return Error.Failure("identity_provider_unavailable", "Kimlik doğrulama servisine (Keycloak) şu anda erişilemiyor.");
@@ -136,7 +144,7 @@ public sealed class KeycloakIdentityProviderService(
 
             return Result.Success(ordered);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or BrokenCircuitException or TimeoutRejectedException)
         {
             logger.LogError(ex, "Keycloak Admin API unavailable during GetUsersByTenantAsync");
             return Error.Failure("identity_provider_unavailable", "Keycloak Admin API'ye erişilemiyor.");
@@ -224,7 +232,7 @@ public sealed class KeycloakIdentityProviderService(
                 assignedRoles,
                 DateTime.UtcNow);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or BrokenCircuitException or TimeoutRejectedException)
         {
             logger.LogError(ex, "Keycloak Admin API unavailable during CreateUserAsync");
             return Error.Failure("identity_provider_unavailable", "Keycloak Admin API'ye erişilemiyor.");
@@ -260,7 +268,7 @@ public sealed class KeycloakIdentityProviderService(
             var updatedRoles = NormalizeStaticRoles(roles);
             return ToIdentityUserInfo(user, userId, tenantId, updatedRoles);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or BrokenCircuitException or TimeoutRejectedException)
         {
             logger.LogError(ex, "Keycloak Admin API unavailable during ReplaceUserRolesAsync");
             return Error.Failure("identity_provider_unavailable", "Keycloak Admin API'ye erişilemiyor.");
@@ -324,7 +332,7 @@ public sealed class KeycloakIdentityProviderService(
 
             return Result.Success();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or BrokenCircuitException or TimeoutRejectedException)
         {
             logger.LogError(ex, "Keycloak Admin API unavailable during DisableUserAsync");
             return Error.Failure("identity_provider_unavailable", "Keycloak Admin API'ye erişilemiyor.");
@@ -356,7 +364,7 @@ public sealed class KeycloakIdentityProviderService(
                 ? Error.Failure("keycloak_admin_auth_failed", "Keycloak servis tokenı alınamadı.")
                 : payload.AccessToken;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or BrokenCircuitException or TimeoutRejectedException)
         {
             logger.LogError(ex, "Unable to reach Keycloak token endpoint for service account");
             return Error.Failure("identity_provider_unavailable", "Keycloak servisine erişilemiyor.");

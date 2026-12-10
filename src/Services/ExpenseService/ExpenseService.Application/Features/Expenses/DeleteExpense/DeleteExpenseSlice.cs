@@ -8,6 +8,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.DeleteExpense;
 
@@ -17,9 +18,11 @@ public sealed class DeleteExpenseCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    ILogger<DeleteExpenseCommandHandler> logger)
     : IRequestHandler<DeleteExpenseCommand, Result>
 {
+
     public async Task<Result> Handle(DeleteExpenseCommand request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
@@ -36,6 +39,10 @@ public sealed class DeleteExpenseCommandHandler(
 
         expenseRepository.SoftDelete(expense, userId, dateTimeProvider.UtcNow);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Expense {ExpenseId} soft-deleted by {ActorUserId} | IsAdmin={IsAdmin} PreviousStatus={Status}",
+            expense.Id, userId, isAdmin, expense.Status);
 
         return Result.Success();
     }

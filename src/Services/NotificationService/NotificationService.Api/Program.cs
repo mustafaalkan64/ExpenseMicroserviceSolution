@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using BuildingBlocks.Application.Extensions;
+using BuildingBlocks.Infrastructure.Logging;
 using BuildingBlocks.Infrastructure.Middleware;
 using BuildingBlocks.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +9,8 @@ using NotificationService.Infrastructure;
 using NotificationService.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.AddStructuredLogging("NotificationService");
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -31,6 +34,7 @@ builder.Services.AddNotificationInfrastructure(builder.Configuration);
 var app = builder.Build();
 
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseStructuredRequestLogging();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
 app.UseSwagger();
@@ -44,6 +48,7 @@ app.UseSwaggerUI(options =>
 });
 
 app.UseAuthentication();
+app.UseMiddleware<LogContextEnrichmentMiddleware>();
 app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { service = "NotificationService", status = "Healthy", utcNow = DateTime.UtcNow }))

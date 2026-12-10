@@ -9,6 +9,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Users.CreateUser;
 
@@ -64,9 +65,11 @@ public sealed class CreateUserCommandValidator : AbstractValidator<CreateUserCom
 public sealed class CreateUserCommandHandler(
     ITenantContext tenantContext,
     ITenantRepository tenantRepository,
-    IIdentityProviderService identityProviderService)
+    IIdentityProviderService identityProviderService,
+    ILogger<CreateUserCommandHandler> logger)
     : IRequestHandler<CreateUserCommand, Result<UserResponse>>
 {
+
     public async Task<Result<UserResponse>> Handle(CreateUserCommand request, CancellationToken cancellationToken)
     {
         if (tenantContext.TenantId is not { } tenantId || tenantId == Guid.Empty)
@@ -92,7 +95,12 @@ public sealed class CreateUserCommandHandler(
         if (idpResult.IsFailure)
             return idpResult.Error;
 
-        return UserResponse.FromIdentity(idpResult.Value);
+        var created = idpResult.Value;
+        logger.LogInformation(
+            "Created user {CreatedUserId} ({Email}) in tenant {TenantCode} ({TenantId}) with roles {Roles}",
+            created.Id, created.Email, tenant.Code, tenant.Id, created.Roles);
+
+        return UserResponse.FromIdentity(created);
     }
 }
 

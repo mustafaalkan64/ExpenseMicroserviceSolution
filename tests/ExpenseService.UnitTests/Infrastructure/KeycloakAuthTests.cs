@@ -48,4 +48,26 @@ public sealed class KeycloakAuthTests
         var act = () => KeycloakClaimsMapper.MapKeycloakClaims(principal);
         act.Should().NotThrow();
     }
+
+    [Fact]
+    public void IsNonIdempotentUserCreation_ShouldOnlyMatchPostToAdminUsersEndpoint()
+    {
+        KeycloakIdentityProviderService.IsNonIdempotentUserCreation(
+            new HttpRequestMessage(HttpMethod.Post, "http://keycloak:8080/admin/realms/izometri/users"))
+            .Should().BeTrue();
+
+        KeycloakIdentityProviderService.IsNonIdempotentUserCreation(
+            new HttpRequestMessage(HttpMethod.Post, "http://keycloak:8080/realms/izometri/protocol/openid-connect/token"))
+            .Should().BeFalse();
+
+        KeycloakIdentityProviderService.IsNonIdempotentUserCreation(
+            new HttpRequestMessage(HttpMethod.Get, "http://keycloak:8080/admin/realms/izometri/users"))
+            .Should().BeFalse();
+
+        KeycloakIdentityProviderService.IsNonIdempotentUserCreation(
+            new HttpRequestMessage(HttpMethod.Put, "http://keycloak:8080/admin/realms/izometri/users/123"))
+            .Should().BeFalse();
+
+        KeycloakIdentityProviderService.IsNonIdempotentUserCreation(null).Should().BeFalse();
+    }
 }

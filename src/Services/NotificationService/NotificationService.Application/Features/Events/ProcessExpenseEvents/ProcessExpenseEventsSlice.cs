@@ -71,6 +71,9 @@ public sealed class ProcessExpenseCreatedCommandHandler(
             metadata);
 
         await DispatchAndSaveAsync(notification, notificationSender, notificationRepository, unitOfWork, dateTimeProvider, cancellationToken);
+        logger.LogInformation(
+            "Processed ExpenseCreated event {EventId} -> Notification {NotificationId} ({Status}) for Expense {ExpenseId} in Tenant {TenantId} | Enriched={Enriched}",
+            evt.EventId, notification.Id, notification.Status, evt.ExpenseId, evt.TenantId, detail is not null);
         return Result.Success();
     }
 
@@ -150,6 +153,10 @@ public sealed class ProcessExpenseApprovedCommandHandler(
         await ProcessExpenseCreatedCommandHandler.DispatchAndSaveAsync(
             notification, notificationSender, notificationRepository, unitOfWork, dateTimeProvider, cancellationToken);
 
+        logger.LogInformation(
+            "Processed ExpenseApproved event {EventId} -> Notification {NotificationId} ({Status}) for Expense {ExpenseId} in Tenant {TenantId} | ApprovedByRole={ApprovedByRole} Enriched={Enriched}",
+            evt.EventId, notification.Id, notification.Status, evt.ExpenseId, evt.TenantId, evt.ApprovedByRole, detail is not null);
+
         return Result.Success();
     }
 }
@@ -203,6 +210,10 @@ public sealed class ProcessExpenseRejectedCommandHandler(
 
         await ProcessExpenseCreatedCommandHandler.DispatchAndSaveAsync(
             notification, notificationSender, notificationRepository, unitOfWork, dateTimeProvider, cancellationToken);
+
+        logger.LogInformation(
+            "Processed ExpenseRejected event {EventId} -> Notification {NotificationId} ({Status}) for Expense {ExpenseId} in Tenant {TenantId} | RejectedByRole={RejectedByRole} Enriched={Enriched}",
+            evt.EventId, notification.Id, notification.Status, evt.ExpenseId, evt.TenantId, evt.RejectedByRole, detail is not null);
 
         return Result.Success();
     }

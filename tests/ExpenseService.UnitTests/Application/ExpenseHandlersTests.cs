@@ -19,6 +19,7 @@ using ExpenseService.Domain.Enums;
 using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace ExpenseService.UnitTests.Application;
@@ -53,7 +54,7 @@ public sealed class ExpenseHandlersTests
         var uow = new Mock<IUnitOfWork>();
 
         var handler = new CreateExpenseCommandHandler(
-            tenantCtx.Object, currentUser.Object, converter.Object, clock.Object, repo.Object, uow.Object);
+            tenantCtx.Object, currentUser.Object, converter.Object, clock.Object, repo.Object, uow.Object, NullLogger<CreateExpenseCommandHandler>.Instance);
 
         var cmd = new CreateExpenseCommand(ExpenseCategory.Education, 200m, Currency.USD, ValidDesc, SaveAsDraft: false);
 
@@ -91,7 +92,7 @@ public sealed class ExpenseHandlersTests
 
         var uow = new Mock<IUnitOfWork>();
         var handler = new CreateExpenseCommandHandler(
-            tenantCtx.Object, currentUser.Object, converter.Object, Mock.Of<IDateTimeProvider>(), repo.Object, uow.Object);
+            tenantCtx.Object, currentUser.Object, converter.Object, Mock.Of<IDateTimeProvider>(), repo.Object, uow.Object, NullLogger<CreateExpenseCommandHandler>.Instance);
 
         var result = await handler.Handle(
             new CreateExpenseCommand(ExpenseCategory.Supplies, 1_500m, Currency.TRY, ValidDesc, SaveAsDraft: true),
@@ -111,7 +112,7 @@ public sealed class ExpenseHandlersTests
 
         var handler = new CreateExpenseCommandHandler(
             tenantCtx.Object, Mock.Of<ICurrentUserService>(), Mock.Of<ICurrencyConverter>(),
-            Mock.Of<IDateTimeProvider>(), Mock.Of<IExpenseRepository>(), Mock.Of<IUnitOfWork>());
+            Mock.Of<IDateTimeProvider>(), Mock.Of<IExpenseRepository>(), Mock.Of<IUnitOfWork>(), NullLogger<CreateExpenseCommandHandler>.Instance);
 
         var result = await handler.Handle(
             new CreateExpenseCommand(ExpenseCategory.Travel, 100m, Currency.TRY, ValidDesc),
@@ -134,7 +135,7 @@ public sealed class ExpenseHandlersTests
             .ReturnsAsync((ExpenseRequest?)null);
 
         var handler = new UpdateExpenseCommandHandler(
-            currentUser.Object, Mock.Of<ICurrencyConverter>(), repo.Object, Mock.Of<IUnitOfWork>());
+            currentUser.Object, Mock.Of<ICurrencyConverter>(), repo.Object, Mock.Of<IUnitOfWork>(), NullLogger<UpdateExpenseCommandHandler>.Instance);
 
         var result = await handler.Handle(
             new UpdateExpenseCommand(Guid.NewGuid(), ExpenseCategory.Travel, 500m, Currency.TRY, ValidDesc),
@@ -165,7 +166,7 @@ public sealed class ExpenseHandlersTests
         repo.Setup(x => x.GetByIdAsync(expense.Id, It.IsAny<CancellationToken>())).ReturnsAsync(expense);
 
         var uow = new Mock<IUnitOfWork>();
-        var handler = new SubmitExpenseCommandHandler(currentUser.Object, clock.Object, repo.Object, uow.Object);
+        var handler = new SubmitExpenseCommandHandler(currentUser.Object, clock.Object, repo.Object, uow.Object, NullLogger<SubmitExpenseCommandHandler>.Instance);
 
         var result = await handler.Handle(new SubmitExpenseCommand(expense.Id), CancellationToken.None);
 
@@ -201,7 +202,7 @@ public sealed class ExpenseHandlersTests
 
         var uow = new Mock<IUnitOfWork>();
         var handler = new ApproveExpenseCommandHandler(
-            currentUser.Object, clock.Object, expenseRepo.Object, uow.Object);
+            currentUser.Object, clock.Object, expenseRepo.Object, uow.Object, NullLogger<ApproveExpenseCommandHandler>.Instance);
 
         var result = await handler.Handle(new ApproveExpenseCommand(expense.Id), CancellationToken.None);
 
@@ -229,7 +230,7 @@ public sealed class ExpenseHandlersTests
 
         var uow = new Mock<IUnitOfWork>();
         var handler = new RejectExpenseCommandHandler(
-            currentUser.Object, Mock.Of<IDateTimeProvider>(), expenseRepo.Object, uow.Object);
+            currentUser.Object, Mock.Of<IDateTimeProvider>(), expenseRepo.Object, uow.Object, NullLogger<RejectExpenseCommandHandler>.Instance);
 
         var result = await handler.Handle(new RejectExpenseCommand(expense.Id, "Kısa"), CancellationToken.None);
 
@@ -257,7 +258,7 @@ public sealed class ExpenseHandlersTests
         repo.Setup(x => x.GetByIdAsync(expense.Id, It.IsAny<CancellationToken>())).ReturnsAsync(expense);
 
         var uow = new Mock<IUnitOfWork>();
-        var handler = new DeleteExpenseCommandHandler(currentUser.Object, Mock.Of<IDateTimeProvider>(), repo.Object, uow.Object);
+        var handler = new DeleteExpenseCommandHandler(currentUser.Object, Mock.Of<IDateTimeProvider>(), repo.Object, uow.Object, NullLogger<DeleteExpenseCommandHandler>.Instance);
 
         var result = await handler.Handle(new DeleteExpenseCommand(expense.Id), CancellationToken.None);
 
@@ -283,7 +284,7 @@ public sealed class ExpenseHandlersTests
             .Callback<ExpenseQueryFilter, CancellationToken>((f, _) => capturedFilter = f)
             .ReturnsAsync((Array.Empty<ExpenseRequest>(), 0));
 
-        var handler = new GetExpensesQueryHandler(currentUser.Object, repo.Object);
+        var handler = new GetExpensesQueryHandler(currentUser.Object, repo.Object, NullLogger<GetExpensesQueryHandler>.Instance);
         var result = await handler.Handle(new GetExpensesQuery(PageNumber: 1, PageSize: 10), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -306,7 +307,7 @@ public sealed class ExpenseHandlersTests
             .Callback<ExpenseQueryFilter, CancellationToken>((f, _) => capturedFilter = f)
             .ReturnsAsync((Array.Empty<ExpenseRequest>(), 0));
 
-        var handler = new GetExpensesQueryHandler(currentUser.Object, repo.Object);
+        var handler = new GetExpensesQueryHandler(currentUser.Object, repo.Object, NullLogger<GetExpensesQueryHandler>.Instance);
         var result = await handler.Handle(new GetExpensesQuery(), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -345,7 +346,7 @@ public sealed class ExpenseHandlersTests
         var repo = new Mock<IExpenseRepository>();
         repo.Setup(x => x.GetByIdAsync(expense.Id, It.IsAny<CancellationToken>())).ReturnsAsync(expense);
 
-        var handler = new GetExpenseByIdQueryHandler(currentUser.Object, repo.Object);
+        var handler = new GetExpenseByIdQueryHandler(currentUser.Object, repo.Object, NullLogger<GetExpenseByIdQueryHandler>.Instance);
         var result = await handler.Handle(new GetExpenseByIdQuery(expense.Id), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -368,7 +369,7 @@ public sealed class ExpenseHandlersTests
         expenseRepo.Setup(x => x.GetByIdIgnoringTenantFilterAsync(expense.Id, tenantId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(expense);
 
-        var handler = new GetInternalExpenseDetailQueryHandler(tenantCtx.Object, expenseRepo.Object);
+        var handler = new GetInternalExpenseDetailQueryHandler(tenantCtx.Object, expenseRepo.Object, NullLogger<GetInternalExpenseDetailQueryHandler>.Instance);
         var result = await handler.Handle(new GetInternalExpenseDetailQuery(expense.Id, tenantId), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -400,7 +401,7 @@ public sealed class ExpenseHandlersTests
             .ReturnsAsync(new IdentityUserInfo(
                 createdUserId, tenant.Id, "Yeni Kullanıcı", "yeni@acme.com", true, ["HR"], DateTime.UtcNow));
 
-        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object);
+        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object, NullLogger<CreateUserCommandHandler>.Instance);
 
         var result = await handler.Handle(
             new CreateUserCommand("Yeni Kullanıcı", "yeni@acme.com", "Password123!", ["HR"]),
@@ -428,7 +429,7 @@ public sealed class ExpenseHandlersTests
                 It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Error.Conflict("'ali@acme.com' e-posta adresi bu tenant içinde zaten kayıtlı.", "email_already_exists"));
 
-        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object);
+        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object, NullLogger<CreateUserCommandHandler>.Instance);
 
         var result = await handler.Handle(
             new CreateUserCommand("Ali Veli", "ali@acme.com", "Password123!", ["Personel"]),
@@ -454,7 +455,7 @@ public sealed class ExpenseHandlersTests
                 It.IsAny<string>(), It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Error.Failure("identity_provider_unavailable", "Keycloak down"));
 
-        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object);
+        var handler = new CreateUserCommandHandler(tenantCtx.Object, tenantRepo.Object, idp.Object, NullLogger<CreateUserCommandHandler>.Instance);
 
         var result = await handler.Handle(
             new CreateUserCommand("Ali Veli", "ali@acme.com", "Password123!", ["Personel"]),
@@ -477,7 +478,7 @@ public sealed class ExpenseHandlersTests
         currentUser.Setup(x => x.UserId).Returns(adminId);
 
         var handler = new DeleteUserCommandHandler(
-            tenantCtx.Object, Mock.Of<IIdentityProviderService>(), currentUser.Object, Mock.Of<IDateTimeProvider>());
+            tenantCtx.Object, Mock.Of<IIdentityProviderService>(), currentUser.Object, Mock.Of<IDateTimeProvider>(), NullLogger<DeleteUserCommandHandler>.Instance);
 
         var result = await handler.Handle(new DeleteUserCommand(adminId), CancellationToken.None);
 
@@ -506,7 +507,7 @@ public sealed class ExpenseHandlersTests
         idp.Setup(x => x.DisableUserAsync(targetUserId, tenantId, adminId, now, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Success());
 
-        var handler = new DeleteUserCommandHandler(tenantCtx.Object, idp.Object, currentUser.Object, clock.Object);
+        var handler = new DeleteUserCommandHandler(tenantCtx.Object, idp.Object, currentUser.Object, clock.Object, NullLogger<DeleteUserCommandHandler>.Instance);
 
         var result = await handler.Handle(new DeleteUserCommand(targetUserId), CancellationToken.None);
 
@@ -531,7 +532,7 @@ public sealed class ExpenseHandlersTests
                 "keycloak-rs256-jwt", userId, tenant.Id, "ACME", "Ayşe Demir", "hr@acme.com", ["HR"],
                 "keycloak-refresh", 7200, "Bearer"));
 
-        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object);
+        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object, NullLogger<LoginCommandHandler>.Instance);
 
         var result = await handler.Handle(new LoginCommand("acme", "HR@ACME.COM", "Password123!"), CancellationToken.None);
 
@@ -555,7 +556,7 @@ public sealed class ExpenseHandlersTests
         idp.Setup(x => x.LoginAsync("ACME", "hr@acme.com", "WrongPass!", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Error.Unauthorized("Geçersiz tenant kodu, e-posta veya şifre.", "invalid_credentials"));
 
-        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object);
+        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object, NullLogger<LoginCommandHandler>.Instance);
 
         var result = await handler.Handle(new LoginCommand("ACME", "hr@acme.com", "WrongPass!"), CancellationToken.None);
 
@@ -570,7 +571,7 @@ public sealed class ExpenseHandlersTests
         tenantRepo.Setup(x => x.GetByCodeAsync("UNKNOWN", It.IsAny<CancellationToken>())).ReturnsAsync((Tenant?)null);
 
         var idp = new Mock<IIdentityProviderService>();
-        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object);
+        var handler = new LoginCommandHandler(tenantRepo.Object, idp.Object, NullLogger<LoginCommandHandler>.Instance);
 
         var result = await handler.Handle(new LoginCommand("UNKNOWN", "hr@acme.com", "Password123!"), CancellationToken.None);
 

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Options;
 using NotificationService.Application.Features.Events.ProcessExpenseEvents;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using Serilog.Context;
 
 namespace NotificationService.Infrastructure.Messaging;
 
@@ -127,15 +128,22 @@ public sealed class ExpenseEventsConsumerService(
                 {
                     var routingKey = ea.RoutingKey;
                     var payload = Encoding.UTF8.GetString(ea.Body.ToArray());
+                    var correlationId = ea.BasicProperties?.CorrelationId ?? string.Empty;
+                    var tenantId = ExtractHeaderString(ea.BasicProperties?.Headers, RabbitMqConstants.TenantIdHeader);
 
-                    try
+                    using (LogContext.PushProperty("CorrelationId", correlationId))
+                    using (LogContext.PushProperty("TenantId", tenantId))
+                    using (LogContext.PushProperty("RoutingKey", routingKey))
                     {
-                        await HandleMessageAsync(routingKey, payload, stoppingToken);
-                        await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, cancellationToken: stoppingToken);
-                    }
-                    catch (Exception ex)
-                    {
-                        await HandleFailureAsync(channel, ea, ex, stoppingToken);
+                        try
+                        {
+                            await HandleMessageAsync(routingKey, payload, stoppingToken);
+                            await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, cancellationToken: stoppingToken);
+                        }
+                        catch (Exception ex)
+                        {
+                            await HandleFailureAsync(channel, ea, ex, stoppingToken);
+                        }
                     }
                 };
 
@@ -325,6 +333,19 @@ public sealed class ExpenseEventsConsumerService(
             RabbitMqConstants.NotificationDeadLetterQueue);
 
         await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, cancellationToken: cancellationToken);
+    }
+
+    private static string ExtractHeaderString(IDictionary<string, object?>? headers, string key)
+    {
+        if (headers is null || !headers.TryGetValue(key, out var raw) || raw is null)
+            return string.Empty;
+
+        return raw switch
+        {
+            byte[] bytes => Encoding.UTF8.GetString(bytes),
+            string str => str,
+            _ => raw.ToString() ?? string.Empty
+        };
     }
 
     private async Task HandleMessageAsync(string routingKey, string payload, CancellationToken cancellationToken)

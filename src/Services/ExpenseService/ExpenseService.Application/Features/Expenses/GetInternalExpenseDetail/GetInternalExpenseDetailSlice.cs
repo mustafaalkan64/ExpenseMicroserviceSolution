@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.GetInternalExpenseDetail;
 
@@ -16,9 +17,11 @@ public sealed record GetInternalExpenseDetailQuery(Guid ExpenseId, Guid TenantId
 
 public sealed class GetInternalExpenseDetailQueryHandler(
     ITenantContext tenantContext,
-    IExpenseRepository expenseRepository)
+    IExpenseRepository expenseRepository,
+    ILogger<GetInternalExpenseDetailQueryHandler> logger)
     : IRequestHandler<GetInternalExpenseDetailQuery, Result<InternalExpenseDetailDto>>
 {
+
     public async Task<Result<InternalExpenseDetailDto>> Handle(
         GetInternalExpenseDetailQuery request,
         CancellationToken cancellationToken)
@@ -33,6 +36,10 @@ public sealed class GetInternalExpenseDetailQueryHandler(
 
         if (expense is null)
             return Error.NotFound("ExpenseRequest", request.ExpenseId);
+
+        logger.LogInformation(
+            "Served internal expense enrichment detail for {ExpenseId} in tenant {TenantId} | Status={Status}",
+            expense.Id, expense.TenantId, expense.Status);
 
         return new InternalExpenseDetailDto(
             expense.Id,
@@ -68,18 +75,28 @@ public sealed class GetInternalExpenseDetailEndpoint : IEndpoint
                 HttpContext httpContext,
                 IConfiguration configuration,
                 ISender sender,
+                ILogger<GetInternalExpenseDetailEndpoint> logger,
                 CancellationToken ct) =>
             {
                 var expectedKey = configuration["InternalAuth:ApiKey"] ?? "izometri-internal-service-secret-key-2026";
                 var providedKey = httpContext.Request.Headers[RabbitMqConstants.InternalApiKeyHeader].FirstOrDefault();
 
                 if (!string.Equals(expectedKey, providedKey, StringComparison.Ordinal))
+                {
+                    logger.LogWarning(
+                        "Unauthorized internal enrichment request for expense {ExpenseId}: invalid API key", id);
                     return ResultExtensions.ToProblemResult(Error.Unauthorized("Geçersiz internal API key."), httpContext);
+                }
 
                 var tenantHeader = httpContext.Request.Headers[RabbitMqConstants.TenantIdHeader].FirstOrDefault();
                 if (!Guid.TryParse(tenantHeader, out var tenantId) || tenantId == Guid.Empty)
+                {
+                    logger.LogWarning(
+                        "Invalid internal enrichment request for expense {ExpenseId}: missing or invalid {Header}",
+                        id, RabbitMqConstants.TenantIdHeader);
                     return ResultExtensions.ToProblemResult(
                         Error.Validation($"{RabbitMqConstants.TenantIdHeader} header is required."), httpContext);
+                }
 
                 var result = await sender.Send(new GetInternalExpenseDetailQuery(id, tenantId), ct);
                 return result.ToHttpResult(httpContext);

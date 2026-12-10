@@ -9,6 +9,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.ApproveExpense;
 
@@ -18,9 +19,11 @@ public sealed class ApproveExpenseCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    ILogger<ApproveExpenseCommandHandler> logger)
     : IRequestHandler<ApproveExpenseCommand, Result<ExpenseResponse>>
 {
+
     public async Task<Result<ExpenseResponse>> Handle(ApproveExpenseCommand request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } actorUserId || actorUserId == Guid.Empty)
@@ -30,6 +33,7 @@ public sealed class ApproveExpenseCommandHandler(
         if (expense is null)
             return Error.NotFound("ExpenseRequest", request.ExpenseId);
 
+        var previousStage = expense.ApprovalStage;
         var approveResult = expense.Approve(
             actorUserId,
             currentUserService.Roles,
@@ -42,6 +46,10 @@ public sealed class ApproveExpenseCommandHandler(
 
         expenseRepository.Update(expense);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Expense {ExpenseId} approved by {ActorUserId} ({ActorRoles}) | PreviousStage={PreviousStage} NewStatus={Status} NewStage={ApprovalStage} AmountInTry={AmountInTry}",
+            expense.Id, actorUserId, currentUserService.Roles, previousStage, expense.Status, expense.ApprovalStage, expense.AmountInTry);
 
         return ExpenseResponse.FromEntity(expense);
     }

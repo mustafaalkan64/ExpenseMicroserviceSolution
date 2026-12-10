@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
+using Serilog.Context;
 
 namespace ExpenseService.Infrastructure.Messaging;
 
@@ -119,27 +120,32 @@ public sealed class OutboxProcessorService(
 
         foreach (var message in pendingMessages)
         {
-            try
+            using (LogContext.PushProperty("CorrelationId", message.CorrelationId))
+            using (LogContext.PushProperty("TenantId", message.TenantId.ToString()))
+            using (LogContext.PushProperty("OutboxMessageId", message.Id))
             {
-                await publisher.PublishRawAsync(
-                    message.RoutingKey,
-                    message.Payload,
-                    message.EventType,
-                    message.TenantId,
-                    message.CorrelationId,
-                    cancellationToken);
+                try
+                {
+                    await publisher.PublishRawAsync(
+                        message.RoutingKey,
+                        message.Payload,
+                        message.EventType,
+                        message.TenantId,
+                        message.CorrelationId,
+                        cancellationToken);
 
-                message.ProcessedOnUtc = DateTime.UtcNow;
-                message.LastError = null;
-            }
-            catch (Exception ex)
-            {
-                message.RetryCount++;
-                message.LastError = ex.Message.Length > 1000 ? ex.Message[..1000] : ex.Message;
-                logger.LogWarning(
-                    ex,
-                    "Failed to publish outbox message {MessageId} (Attempt {RetryCount}/{MaxRetries})",
-                    message.Id, message.RetryCount, MaxRetries);
+                    message.ProcessedOnUtc = DateTime.UtcNow;
+                    message.LastError = null;
+                }
+                catch (Exception ex)
+                {
+                    message.RetryCount++;
+                    message.LastError = ex.Message.Length > 1000 ? ex.Message[..1000] : ex.Message;
+                    logger.LogWarning(
+                        ex,
+                        "Failed to publish outbox message {OutboxMessageId} ({EventType}) (Attempt {RetryCount}/{MaxRetries})",
+                        message.Id, message.EventType, message.RetryCount, MaxRetries);
+                }
             }
         }
 

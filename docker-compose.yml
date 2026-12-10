@@ -52,6 +52,17 @@ services:
       retries: 25
       start_period: 15s
 
+  seq:
+    image: datalust/seq:2024.3
+    container_name: izometri-seq
+    environment:
+      ACCEPT_EULA: "Y"
+      SEQ_FIRSTRUN_NOAUTHENTICATION: "true"
+    ports:
+      - "${SEQ_PORT:-5341}:80"
+    volumes:
+      - seq_data:/data
+
   expense-service:
     build:
       context: .
@@ -64,6 +75,8 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+      seq:
+        condition: service_started
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__ExpenseDb: Host=postgres;Port=5432;Database=expense_db;Username=postgres;Password=postgres
@@ -80,6 +93,7 @@ services:
       Keycloak__ClientId: expense-platform-api
       Keycloak__ClientSecret: izometri-keycloak-client-secret-2026
       Keycloak__SwaggerClientId: expense-platform-swagger
+      Seq__ServerUrl: http://seq:80
       Database__AutoMigrateAndSeed: "true"
     ports:
       - "5001:8080"
@@ -96,6 +110,8 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+      seq:
+        condition: service_started
       expense-service:
         condition: service_started
     environment:
@@ -111,9 +127,11 @@ services:
       Keycloak__Audience: expense-platform-api
       Keycloak__SwaggerClientId: expense-platform-swagger
       Services__ExpenseServiceBaseUrl: http://expense-service:8080
+      Seq__ServerUrl: http://seq:80
       Database__AutoMigrate: "true"
     ports:
       - "5002:8080"
 
 volumes:
   postgres_data:
+  seq_data:

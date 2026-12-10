@@ -11,6 +11,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.RejectExpense;
 
@@ -34,9 +35,11 @@ public sealed class RejectExpenseCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    ILogger<RejectExpenseCommandHandler> logger)
     : IRequestHandler<RejectExpenseCommand, Result<ExpenseResponse>>
 {
+
     public async Task<Result<ExpenseResponse>> Handle(RejectExpenseCommand request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } actorUserId || actorUserId == Guid.Empty)
@@ -50,6 +53,7 @@ public sealed class RejectExpenseCommandHandler(
         if (reasonResult.IsFailure)
             return reasonResult.Error;
 
+        var previousStage = expense.ApprovalStage;
         var rejectResult = expense.Reject(
             actorUserId,
             currentUserService.Roles,
@@ -63,6 +67,10 @@ public sealed class RejectExpenseCommandHandler(
 
         expenseRepository.Update(expense);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Expense {ExpenseId} rejected by {ActorUserId} ({ActorRoles}) at stage {PreviousStage} | RejectionReason={RejectionReason}",
+            expense.Id, actorUserId, currentUserService.Roles, previousStage, reasonResult.Value.Value);
 
         return ExpenseResponse.FromEntity(expense);
     }
