@@ -521,30 +521,29 @@ Tüm olaylar `IIntegrationEvent` (`EventId`, `OccurredOnUtc`, `TenantId`, `Corre
 | # | Metot | Route | Yetki Politikası | Açıklama |
 | --- | --- | --- | --- | --- |
 | 1 | `GET` | `/health` | Anonymous | Servis sağlık durumu |
-| 2 | `POST` | `/api/auth/login` | Anonymous | Tenant + e-posta + şifre ile JWT üretir |
-| 3 | `GET` | `/api/auth/me` | `AuthenticatedUser` | Aktif kullanıcı claim bilgilerini döner |
-| 4 | `POST` | `/api/users` | `AdminOnly` | Tenant içinde yeni kullanıcı oluşturur |
-| 5 | `GET` | `/api/users` | `AdminOnly` | Tenant'taki aktif kullanıcıları listeler |
-| 6 | `PUT` | `/api/users/{id}/roles` | `AdminOnly` | Kullanıcının rollerini günceller (çoklu rol) |
-| 7 | `DELETE` | `/api/users/{id}` | `AdminOnly` | Kullanıcıyı soft-delete eder |
-| 8 | `POST` | `/api/expenses` | `AuthenticatedUser` | Yeni harcama talebi oluşturur (`Draft` veya `Pending`) |
-| 9 | `GET` | `/api/expenses` | `AuthenticatedUser` | Filtreli ve sayfalı harcama listesi (rol bazlı kapsam) |
-| 10 | `GET` | `/api/expenses/{id}` | `AuthenticatedUser` | Tekil harcama detayı (rol bazlı kapsam) |
-| 11 | `PUT` | `/api/expenses/{id}` | `AuthenticatedUser` | Taslak (`Draft`) harcamayı günceller |
-| 12 | `POST` | `/api/expenses/{id}/submit` | `AuthenticatedUser` | Taslak harcamayı onaya gönderir (`Draft -> Pending`) |
-| 13 | `POST` | `/api/expenses/{id}/approve` | `HrOrAdmin` | Harcamayı onaylar (`<=5.000 TL` HR; `>5.000 TL` HR -> Admin) |
-| 14 | `POST` | `/api/expenses/{id}/reject` | `HrOrAdmin` | Harcamayı zorunlu red nedeni ile reddeder |
-| 15 | `DELETE` | `/api/expenses/{id}` | `AuthenticatedUser` | Harcamayı soft-delete eder (Admin her talep; sahip yalnız `Draft`) |
-| 16 | `GET` | `/api/internal/expenses/{id}` | Internal API Key | `NotificationService` için senkron harcama detay zenginleştirme |
+| 2 | `POST` | `/api/auth/login` | Anonymous | Tenant + e-posta + şifre ile Keycloak RS256 JWT üretir |
+| 3 | `POST` | `/api/users` | `AdminOnly` | Tenant içinde yeni kullanıcı oluşturur (Keycloak senkron) |
+| 4 | `GET` | `/api/users` | `AdminOnly` | Tenant'taki aktif kullanıcıları listeler |
+| 5 | `PUT` | `/api/users/{id}/roles` | `AdminOnly` | Kullanıcının rollerini günceller (çoklu rol, Keycloak senkron) |
+| 6 | `DELETE` | `/api/users/{id}` | `AdminOnly` | Kullanıcıyı soft-delete eder (Keycloak'ta pasife alır) |
+| 7 | `POST` | `/api/expenses` | `AuthenticatedUser` | Yeni harcama talebi oluşturur (`Draft` veya `Pending`) |
+| 8 | `GET` | `/api/expenses` | `AuthenticatedUser` | Filtreli ve sayfalı harcama listesi (rol bazlı kapsam) |
+| 9 | `GET` | `/api/expenses/{id}` | `AuthenticatedUser` | Tekil harcama detayı (rol bazlı kapsam) |
+| 10 | `PUT` | `/api/expenses/{id}` | `AuthenticatedUser` | Taslak (`Draft`) harcamayı günceller |
+| 11 | `POST` | `/api/expenses/{id}/submit` | `AuthenticatedUser` | Taslak harcamayı onaya gönderir (`Draft -> Pending`) |
+| 12 | `POST` | `/api/expenses/{id}/approve` | `HrOrAdmin` | Harcamayı onaylar (`<=5.000 TL` HR; `>5.000 TL` HR -> Admin) |
+| 13 | `POST` | `/api/expenses/{id}/reject` | `HrOrAdmin` | Harcamayı zorunlu red nedeni ile reddeder |
+| 14 | `DELETE` | `/api/expenses/{id}` | `AuthenticatedUser` | Harcamayı soft-delete eder (Admin her talep; sahip yalnız `Draft`) |
+| 15 | `GET` | `/api/internal/expenses/{id}` | Internal API Key | `NotificationService` için senkron harcama detay zenginleştirme |
 
 #### NotificationService (`http://localhost:5002`)
 
 | # | Metot | Route | Yetki Politikası | Açıklama |
 | --- | --- | --- | --- | --- |
-| 17 | `GET` | `/health` | Anonymous | Servis sağlık durumu |
-| 18 | `GET` | `/api/notifications` | `AuthenticatedUser` | Kullanıcının erişebileceği bildirimleri sayfalı listeler |
-| 19 | `PATCH` | `/api/notifications/{id}/read` | `AuthenticatedUser` | Bildirimi okundu olarak işaretler |
-| 20 | `DELETE` | `/api/notifications/{id}` | `AuthenticatedUser` | Bildirimi soft-delete eder |
+| 16 | `GET` | `/health` | Anonymous | Servis sağlık durumu |
+| 17 | `GET` | `/api/notifications` | `AuthenticatedUser` | Kullanıcının erişebileceği bildirimleri sayfalı listeler |
+| 18 | `PATCH` | `/api/notifications/{id}/read` | `AuthenticatedUser` | Bildirimi okundu olarak işaretler |
+| 19 | `DELETE` | `/api/notifications/{id}` | `AuthenticatedUser` | Bildirimi soft-delete eder |
 
 ---
 
@@ -574,10 +573,7 @@ Tenant kodu, e-posta ve şifre ile kimlik doğrulaması yaparak JWT üretir.
   ```
 - **Hatalar:** `400 Bad Request` (validasyon), `401 Unauthorized` (hatalı kimlik bilgisi veya pasif kullanıcı/tenant).
 
-#### 3. `GET /api/auth/me` *(`AuthenticatedUser`)*
-JWT claim'lerinden çözümlenen aktif kullanıcı bilgilerini (`userId`, `tenantId`, `fullName`, `email`, `roles`) döner (`200 OK`).
-
-#### 4. `POST /api/users` *(`AdminOnly`)*
+#### 3. `POST /api/users` *(`AdminOnly`)*
 Admin'in kendi tenant'ında yeni kullanıcı oluşturur. Aynı e-posta farklı tenant'ta bulunabilir; aynı tenant'ta varsa `409 Conflict` döner.
 - **Doğrulama:** `fullName` (2–150 karakter), `email` (geçerli format), `password` (min. 6 karakter), `roles` (boş olamaz; `Admin`, `HR`, `Personel`).
 - **İstek:**
