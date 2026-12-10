@@ -1,3 +1,4 @@
+using BuildingBlocks.Contracts.Messaging;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 
@@ -11,6 +12,9 @@ public sealed class RabbitMqSettings
     public string UserName { get; set; } = "guest";
     public string Password { get; set; } = "guest";
     public string VirtualHost { get; set; } = "/";
+    public int ConsumerMaxRetryAttempts { get; set; } = RabbitMqConstants.ConsumerMaxRetryAttempts;
+    public int ConsumerBaseRetryDelayMs { get; set; } = RabbitMqConstants.ConsumerBaseRetryDelayMs;
+    public int ConsumerMaxRetryDelayMs { get; set; } = RabbitMqConstants.ConsumerMaxRetryDelayMs;
 }
 
 public interface IRabbitMqConnectionProvider : IAsyncDisposable

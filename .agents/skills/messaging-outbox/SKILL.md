@@ -22,10 +22,15 @@ Use this skill whenever touching asynchronous events, RabbitMQ topology, the Out
 
 - **Main Exchange**: `izometri.expense.events` (`Topic`, `durable: true`, `autoDelete: false`)
 - **Main Queue**: `notification.expense.events` (`durable: true`, `prefetchCount: 10`, `autoAck: false`, `x-dead-letter-exchange: izometri.expense.events.dlx`, `x-dead-letter-routing-key: notification.expense.events.dlq`)
-- **Delayed Retry Exchange & Queue**: `izometri.expense.events.retry` (`Topic`, `#` binding) -> `notification.expense.events.retry` (`x-message-ttl: 2000`, `x-dead-letter-exchange: izometri.expense.events`)
+- **Exponential Backoff Retry Exchange & Tiered Queues**:
+  - `izometri.expense.events.retry.backoff` (`Headers`, `durable: true`)
+  - Tiered TTL queues (`x-dead-letter-exchange: izometri.expense.events`, preserving original routing key, zero Head-of-Line blocking):
+    - `notification.expense.events.retry.1` (`x-message-ttl: 2000` [2s], `x-retry-tier = "1"`)
+    - `notification.expense.events.retry.2` (`x-message-ttl: 4000` [4s], `x-retry-tier = "2"`)
+    - Configurable via `RabbitMq:ConsumerMaxRetryAttempts` (`3`), `ConsumerBaseRetryDelayMs` (`2000`), `ConsumerMaxRetryDelayMs` (`60000`): formula `min(maxDelayMs, baseDelayMs * 2^(retryNumber - 1))`.
 - **Dead Letter Exchange & DLQ**: `izometri.expense.events.dlx` (`Direct`, `durable: true`) -> `notification.expense.events.dlq` (`durable: true`)
 - **Routing Keys**: `expense.created`, `expense.approved`, `expense.rejected`
-- **Delivery & Retry Semantics**: `Persistent = true`; `BasicAck` on success; on failure, `ConsumerRetryPolicy` retries up to 3 attempts total (`x-retry-count` 1 and 2 via 2s TTL retry queue), then routes to DLQ via `BasicNack(requeue: false)` after attempt 3 fails.
+- **Delivery & Retry Semantics**: `Persistent = true`; `BasicAck` on success; on failure, `ConsumerRetryPolicy` retries with exponential backoff (`2s -> 4s`) across tiered queues, then routes to DLQ via `BasicNack(requeue: false)` after attempt 3 fails.
 
 ## 3. Adding a New Integration Event (Checklist)
 

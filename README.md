@@ -5,7 +5,7 @@
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 ![RabbitMQ 3.13](https://img.shields.io/badge/RabbitMQ-3.13%20Topic%20%2B%20DLQ-FF6600?style=flat-square&logo=rabbitmq&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-113%20Passing-2EA44F?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-122%20Passing-2EA44F?style=flat-square)
 
 Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Design (DDD)**, **CQRS (MediatR)**, **Vertical Slice Architecture (VSA)**, **Result Pattern** ve **Transactional Outbox Pattern** prensipleriyle **.NET 10** üzerinde geliştirilmiş mikroservis tabanlı kurumsal harcama ve asenkron bildirim platformu.
 
@@ -22,9 +22,9 @@ Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Des
 | **Multi-Tenancy (`BR-1`, `TR-2`)** | Fail-closed EF Core Global Query Filter (`TenantId ?? Guid.Empty`) + JWT `tenant_id` claim + Keycloak `{tenantCode}:{email}` tekilliği |
 | **Kimlik & Yetkilendirme (`TR-10`, `TB-2`)** | Keycloak 26 RS256 JWKS, standart OIDC `sub` & `realm_access.roles` (mükerrer claim yok), Swagger OAuth2 PKCE, Keycloak Admin REST API |
 | **Onay İş Akışı (`BR-4`)** | `<= 5.000 TRY` tek adım (`HR`), `> 5.000 TRY` sıralı iki adım (`HR -> Admin`), döviz çevrimi (`TRY`, `USD`, `EUR`), zorunlu red nedeni |
-| **Mesajlaşma & Dayanıklılık (`TR-7`, `TB-1`)** | Transactional Outbox Pattern + RabbitMQ Topic Exchange + 3 denemeli 2 sn TTL Retry + DLX/DLQ + Idempotent Consumer + Polly HTTP Enrichment |
+| **Mesajlaşma & Dayanıklılık (`TR-7`, `TB-1`)** | Transactional Outbox Pattern + RabbitMQ Topic Exchange + **Exponential Backoff** (`2 sn -> 4 sn`, 3 deneme) + DLX/DLQ + Idempotent Consumer + Polly HTTP Enrichment |
 | **Hata & İzlenebilirlik (`TB-6`)** | Exception yerine **Result Pattern** (`RFC 7807 ProblemDetails`), uçtan uca `X-Correlation-Id`, Soft Delete + Audit Trail (`TR-3`) |
-| **Test Kapsamı (`TB-3`)** | **113 otomatik test** (`96` Unit + `17` `WebApplicationFactory<Program>` HTTP Integration) — dış bağımlılık olmadan izole çalışır |
+| **Test Kapsamı (`TB-3`)** | **122 otomatik test** (`105` Unit + `17` `WebApplicationFactory<Program>` HTTP Integration) — dış bağımlılık olmadan izole çalışır |
 
 ---
 
@@ -40,7 +40,7 @@ Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Des
    - [5.3 Multi-Tenancy, Soft Delete ve Güvenlik](#53-multi-tenancy-soft-delete-ve-güvenlik)
 6. [Transactional Outbox, RabbitMQ ve Retry / DLQ Topolojisi](#6-transactional-outbox-rabbitmq-ve-retry--dlq-topolojisi)
    - [6.1 Uçtan Uca Olay Yaşam Döngüsü](#61-uçtan-uca-olay-yaşam-döngüsü)
-   - [6.2 RabbitMQ Exchange, 2 sn TTL Retry ve Dead-Letter Queue](#62-rabbitmq-exchange-2-sn-ttl-retry-ve-dead-letter-queue)
+   - [6.2 RabbitMQ Exchange, Exponential Backoff Retry ve Dead-Letter Queue](#62-rabbitmq-exchange-exponential-backoff-retry-ve-dead-letter-queue)
    - [6.3 Event Kontratları, Idempotency ve Polly Zenginleştirme](#63-event-kontratları-idempotency-ve-polly-zenginleştirme)
 7. [Veritabanı Şeması (Database-per-Service)](#7-veritabanı-şeması-database-per-service)
 8. [API Endpoint Referansı](#8-api-endpoint-referansı)
@@ -116,7 +116,7 @@ flowchart TB
         subgraph RMQ["izometri-rabbitmq - :5674 / :15674"]
             ExMain{{"Topic Exchange\nizometri.expense.events"}}
             QMain["Queue\nnotification.expense.events"]
-            QRetry["Retry Queue - 2sn TTL\nnotification.expense.events.retry"]
+            QRetry["Exponential Retry Queues\nretry.1 - 2sn | retry.2 - 4sn"]
             QDlq["Dead-Letter Queue\nnotification.expense.events.dlq"]
         end
     end
@@ -134,7 +134,7 @@ flowchart TB
 
     ExMain -->|"expense.*"| QMain
     QMain -->|"BasicConsume"| Consumer
-    Consumer -.->|"1.-2. Hata -> 2sn Bekle"| QRetry
+    Consumer -.->|"1.-2. Hata -> 2sn / 4sn Backoff"| QRetry
     QRetry -.->|"TTL Dolunca Tekrar"| ExMain
     QMain -.->|"3. Hata -> Nack requeue=false"| QDlq
 
@@ -149,7 +149,7 @@ flowchart TB
 | Container | İmaj / Build | Portlar (Host -> Container) | Healthcheck & Başlangıç | Sorumluluk |
 | --- | --- | --- | --- | --- |
 | `izometri-postgres` | `postgres:16-alpine` | `5435 -> 5432` | `pg_isready -U postgres` | İlk açılışta `expense_db` ve `notification_db` oluşturur (`postgres_data` kalıcı volume). |
-| `izometri-rabbitmq` | `rabbitmq:3.13-management-alpine` | `5674 -> 5672` / `15674 -> 15672` | `rabbitmq-diagnostics -q ping` | Ana Topic Exchange, 2 sn TTL Retry kuyruğu, DLX/DLQ ve yönetim arayüzü. |
+| `izometri-rabbitmq` | `rabbitmq:3.13-management-alpine` | `5674 -> 5672` / `15674 -> 15672` | `rabbitmq-diagnostics -q ping` | Ana Topic Exchange, Exponential Backoff retry kuyrukları (`2 sn -> 4 sn`), DLX/DLQ ve yönetim arayüzü. |
 | `izometri-keycloak` | `quay.io/keycloak/keycloak:26.0` | `8090 -> 8080` | `/.well-known/openid-configuration` | `izometri-realm.json` ile otomatik import: 3 rol, 2 client, 9 kullanıcı, RS256 JWKS. |
 | `izometri-expense-service` | Multi-stage `.NET 10` | `5001 -> 8080` | `postgres`, `rabbitmq`, `keycloak` | Harcama yaşam döngüsü, onay/red, Outbox worker ve Keycloak login/Admin API proxy. |
 | `izometri-notification-service` | Multi-stage `.NET 10` | `5002 -> 8080` | `postgres`, `rabbitmq`, `keycloak`, `expense-service` | RabbitMQ tüketimi, Polly HTTP detay zenginleştirme ve bildirim API'si. |
@@ -385,7 +385,7 @@ sequenceDiagram
         alt Isleme Basarili
             Consumer-->>RMQ: BasicAck
         else Hata - Deneme 1 veya 2
-            Consumer->>RMQ: Retry Exchange Publish (x-retry-count++, 2sn TTL) + BasicAck
+            Consumer->>RMQ: Backoff Headers Exchange (retry.1: 2sn / retry.2: 4sn) + BasicAck
         else Hata - 3. Deneme de Basarisiz
             Consumer-->>RMQ: BasicNack (requeue = false) -> Dead-Letter Queue
         end
@@ -394,7 +394,9 @@ sequenceDiagram
 
 ---
 
-### 6.2 RabbitMQ Exchange, 2 sn TTL Retry ve Dead-Letter Queue
+### 6.2 RabbitMQ Exchange, Exponential Backoff Retry ve Dead-Letter Queue
+
+Tek kuyrukta mesaj bazlı TTL yerine **Head-of-Line Blocking** riskini sıfırlayan ve orijinal routing key'i (`expense.created`/`approved`/`rejected`) bozmadan koruyan **Headers Exchange + kademeli TTL kuyrukları** mimarisi kullanılır (`delay = min(maxDelay, baseDelay * 2^(retry - 1))`).
 
 ```mermaid
 flowchart LR
@@ -404,9 +406,13 @@ flowchart LR
     QMain -->|"Manual Ack\nprefetch = 10"| Cons["ExpenseEventsConsumerService\nNotificationService"]
 
     Cons -->|"Basarili"| Ack["BasicAck\nMesaj Tamamlandi"]
-    Cons -->|"1. ve 2. Hata\nx-retry-count: 1 -> 2"| ExRetry{{"Topic Exchange\nizometri.expense.events.retry"}}
-    ExRetry -->|"Binding: #"| QRetry["Retry Kuyrugu\nnotification.expense.events.retry\nx-message-ttl: 2000ms"]
-    QRetry -->|"2sn Sonra Dead-Letter\nOrijinal Routing Key ile"| ExMain
+    Cons -->|"1.-2. Hata\nx-retry-tier: 1 / 2"| ExRetry{{"Headers Exchange\nizometri.expense.events.retry.backoff"}}
+
+    ExRetry -->|"x-retry-tier = 1"| QRetry1["Retry Tier 1\nnotification.expense.events.retry.1\nx-message-ttl: 2000ms - 2sn"]
+    ExRetry -->|"x-retry-tier = 2"| QRetry2["Retry Tier 2\nnotification.expense.events.retry.2\nx-message-ttl: 4000ms - 4sn"]
+
+    QRetry1 -->|"2sn Sonra Dead-Letter\nOrijinal Routing Key ile"| ExMain
+    QRetry2 -->|"4sn Sonra Dead-Letter\nOrijinal Routing Key ile"| ExMain
 
     Cons -->|"3. Hata - Poison Message\nBasicNack requeue=false"| ExDlx{{"Direct Exchange - DLX\nizometri.expense.events.dlx"}}
     ExDlx -->|"notification.expense.events.dlq"| QDlq["Dead-Letter Queue\nnotification.expense.events.dlq\nManuel Inceleme / Replay"]
@@ -416,9 +422,10 @@ flowchart LR
 | --- | --- | --- |
 | **Ana Exchange** | `izometri.expense.events` | `Topic`, `durable: true`, `autoDelete: false` |
 | **Ana Queue** | `notification.expense.events` | `durable: true`, `x-dead-letter-exchange: izometri.expense.events.dlx` |
-| **Retry Exchange & Queue** | `izometri.expense.events.retry` / `notification.expense.events.retry` | `Topic` (`#`), `x-message-ttl: 2000` (2 sn gecikmeli yeniden deneme), TTL bitince ana exchange'e döner |
-| **DLX & DLQ** | `izometri.expense.events.dlx` / `notification.expense.events.dlq` | `Direct`, `durable: true`; `ConsumerRetryPolicy.MaxDeliveryAttempts = 3` aşıldığında `BasicNack(requeue: false)` ile buraya yönlenir |
-| **AMQP Header'ları** | `X-Correlation-Id`, `X-Tenant-Id`, `x-retry-count`, `x-last-error` | Uçtan uca izleme, tenant bağlamı ve hata takibi |
+| **Backoff Retry Exchange** | `izometri.expense.events.retry.backoff` | `Headers`, `durable: true`; `x-retry-tier` header'ına göre kademeli kuyruğa yönlendirir, orijinal routing key'i korur |
+| **Kademeli Retry Kuyrukları** | `notification.expense.events.retry.1` (`2 sn`)<br/>`notification.expense.events.retry.2` (`4 sn`) | `min(60.000ms, 2.000ms * 2^(n-1))`; Head-of-Line blocking yoktur; TTL bitince ana exchange'e döner (`RabbitMq:ConsumerMaxRetryAttempts` / `ConsumerBaseRetryDelayMs` / `ConsumerMaxRetryDelayMs` ile yapılandırılabilir) |
+| **DLX & DLQ** | `izometri.expense.events.dlx` / `notification.expense.events.dlq` | `Direct`, `durable: true`; 3 deneme tükendiğinde `BasicNack(requeue: false)` ile buraya yönlenir |
+| **AMQP Header'ları** | `X-Correlation-Id`, `X-Tenant-Id`, `x-retry-count`, `x-retry-tier`, `x-last-error` | Uçtan uca izleme, tenant bağlamı, kademeli backoff ve hata takibi |
 
 ---
 
@@ -648,15 +655,15 @@ erDiagram
 | `Keycloak:*` | `Authority`, `PublicAuthority`, `MetadataAddress`, `AdminBaseUrl`, `Realm` (`izometri`), `Audience` / `ClientId` (`expense-platform-api`), `ClientSecret`, `SwaggerClientId` |
 | `InternalAuth:ApiKey` | `izometri-internal-service-secret-key-2026` |
 | `Services:ExpenseServiceBaseUrl` | Lokal: `http://localhost:5001` / Docker: `http://expense-service:8080` |
-| `RabbitMq:*` | `HostName`, `Port`, `UserName`, `Password`, `VirtualHost` |
+| `RabbitMq:*` | `HostName`, `Port`, `UserName`, `Password`, `VirtualHost`, `ConsumerMaxRetryAttempts` (`3`), `ConsumerBaseRetryDelayMs` (`2000`), `ConsumerMaxRetryDelayMs` (`60000`) |
 | `CurrencyRates:USD` / `EUR` | `35.0` / `38.0` |
 
-### Otomatik Test Paketi (`dotnet test IzometriCase.sln` — 113 Test)
+### Otomatik Test Paketi (`dotnet test IzometriCase.sln` — 122 Test)
 
 | Test Projesi | Tür | Adet | Kapsam |
 | --- | --- | :-: | --- |
 | `tests/ExpenseService.UnitTests` | Unit | **78** | Result Pattern, `ValidationBehavior`, Value Object sınır değerleri, `<=5.000` / `>5.000 TRY` ve USD/EUR onay akışı, çoklu rol, CQRS handler'lar, fail-closed Multi-Tenancy, Soft Delete, Outbox atomikliği, `KeycloakClaimsMapper` |
-| `tests/NotificationService.UnitTests` | Unit | **18** | Event handler'ları, 3-deneme `ConsumerRetryPolicy`, HTTP zenginleştirme & fallback, `SourceEventId` idempotency, okundu işaretleme, rol/tenant izolasyonu ve soft delete |
+| `tests/NotificationService.UnitTests` | Unit | **27** | Event handler'ları, Exponential Backoff (`2 sn -> 4 sn -> ... -> 60 sn cap`) `ConsumerRetryPolicy`, HTTP zenginleştirme & fallback, `SourceEventId` idempotency, okundu işaretleme, rol/tenant izolasyonu ve soft delete |
 | `tests/ExpenseService.IntegrationTests` | Integration | **13** | `WebApplicationFactory<Program>` ile tam HTTP pipeline: `/health`, `X-Correlation-Id`, bozuk JSON (`400`), validasyon, Keycloak-only `/api/auth/login` & `/api/users` CRUD, `PersonelOrAdmin` (`HR -> 403`), onay/red + Outbox, multi-tenant izolasyon, internal API Key |
 | `tests/NotificationService.IntegrationTests` | Integration | **4** | `WebApplicationFactory<Program>` ile `/health`, `401`, pagination validasyon (`400`), event işleme + idempotency + fallback, HR/Personel/Admin erişim kuralları (`403`/`404`), `PATCH /read`, soft delete |
 

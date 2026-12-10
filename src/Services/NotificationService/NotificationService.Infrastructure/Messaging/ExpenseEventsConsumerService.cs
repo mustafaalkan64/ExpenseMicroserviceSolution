@@ -8,13 +8,19 @@ using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NotificationService.Application.Features.Events.ProcessExpenseEvents;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 
 namespace NotificationService.Infrastructure.Messaging;
 
-public sealed record ConsumerRetryDecision(bool ShouldRetry, int AttemptNumber, int NextRetryCount);
+public sealed record ConsumerRetryDecision(
+    bool ShouldRetry,
+    int AttemptNumber,
+    int NextRetryCount,
+    int DelayMs,
+    string? RetryQueueName);
 
 public static class ConsumerRetryPolicy
 {
@@ -36,29 +42,73 @@ public static class ConsumerRetryPolicy
     }
 
     /// <summary>
-    /// Evaluates whether a failed delivery should be retried or dead-lettered.
-    /// With maxAttempts = 3:
-    /// - Failure on Attempt 1 (retryCount=0) -> Retry (x-retry-count=1)
-    /// - Failure on Attempt 2 (retryCount=1) -> Retry (x-retry-count=2)
+    /// Computes exponential backoff delay: min(maxDelayMs, baseDelayMs * 2^(retryNumber - 1)).
+    /// Example with baseDelayMs=2000, maxDelayMs=60000:
+    /// - Retry 1 -> 2,000 ms (2s)
+    /// - Retry 2 -> 4,000 ms (4s)
+    /// - Retry 3 -> 8,000 ms (8s)
+    /// - Retry 4 -> 16,000 ms (16s)
+    /// - Retry 5 -> 32,000 ms (32s)
+    /// - Retry 6+ -> 60,000 ms (capped)
+    /// </summary>
+    public static int CalculateExponentialBackoffMs(
+        int retryNumber,
+        int baseDelayMs = RabbitMqConstants.ConsumerBaseRetryDelayMs,
+        int maxDelayMs = RabbitMqConstants.ConsumerMaxRetryDelayMs)
+    {
+        if (retryNumber <= 0)
+            return 0;
+
+        var safeBase = Math.Max(100, baseDelayMs);
+        var safeMax = Math.Max(safeBase, maxDelayMs);
+        var exponent = Math.Min(retryNumber - 1, 20);
+        var computed = (long)safeBase * (1L << exponent);
+
+        return (int)Math.Min(computed, safeMax);
+    }
+
+    /// <summary>
+    /// Evaluates whether a failed delivery should be retried via a tiered exponential backoff queue or dead-lettered.
+    /// With maxAttempts = 3 and baseDelayMs = 2000:
+    /// - Failure on Attempt 1 (retryCount=0) -> Retry 1 (2s TTL, notification.expense.events.retry.1)
+    /// - Failure on Attempt 2 (retryCount=1) -> Retry 2 (4s TTL, notification.expense.events.retry.2)
     /// - Failure on Attempt 3 (retryCount=2) -> DeadLetter (requeue: false -> DLX -> DLQ)
     /// </summary>
     public static ConsumerRetryDecision EvaluateFailure(
         IDictionary<string, object?>? headers,
-        int maxAttempts = RabbitMqConstants.ConsumerMaxRetryAttempts)
+        int maxAttempts = RabbitMqConstants.ConsumerMaxRetryAttempts,
+        int baseDelayMs = RabbitMqConstants.ConsumerBaseRetryDelayMs,
+        int maxDelayMs = RabbitMqConstants.ConsumerMaxRetryDelayMs)
     {
+        var safeMaxAttempts = Math.Max(1, maxAttempts);
         var currentRetryCount = GetRetryCount(headers);
         var attemptNumber = currentRetryCount + 1;
-        var shouldRetry = attemptNumber < maxAttempts;
-        return new ConsumerRetryDecision(shouldRetry, attemptNumber, currentRetryCount + 1);
+        var shouldRetry = attemptNumber < safeMaxAttempts;
+
+        if (!shouldRetry)
+        {
+            return new ConsumerRetryDecision(false, attemptNumber, currentRetryCount + 1, 0, null);
+        }
+
+        var nextRetry = currentRetryCount + 1;
+        var delayMs = CalculateExponentialBackoffMs(nextRetry, baseDelayMs, maxDelayMs);
+        var queueName = RabbitMqConstants.GetNotificationRetryQueueName(nextRetry);
+
+        return new ConsumerRetryDecision(true, attemptNumber, nextRetry, delayMs, queueName);
     }
 }
 
 public sealed class ExpenseEventsConsumerService(
     IRabbitMqConnectionProvider connectionProvider,
     IServiceScopeFactory scopeFactory,
+    IOptions<RabbitMqSettings> rabbitMqOptions,
     ILogger<ExpenseEventsConsumerService> logger) : BackgroundService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private int MaxAttempts => Math.Max(1, rabbitMqOptions.Value.ConsumerMaxRetryAttempts);
+    private int BaseRetryDelayMs => Math.Max(100, rabbitMqOptions.Value.ConsumerBaseRetryDelayMs);
+    private int MaxRetryDelayMs => Math.Max(BaseRetryDelayMs, rabbitMqOptions.Value.ConsumerMaxRetryDelayMs);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -95,11 +145,14 @@ public sealed class ExpenseEventsConsumerService(
                     consumer: consumer,
                     cancellationToken: stoppingToken);
 
+                var schedule = Enumerable.Range(1, Math.Max(0, MaxAttempts - 1))
+                    .Select(r => $"{ConsumerRetryPolicy.CalculateExponentialBackoffMs(r, BaseRetryDelayMs, MaxRetryDelayMs)}ms");
+
                 logger.LogInformation(
-                    "NotificationService RabbitMQ consumer listening on queue {Queue} (MaxAttempts={MaxAttempts}, RetryDelayMs={RetryDelayMs}, DLQ={Dlq}).",
+                    "NotificationService RabbitMQ consumer listening on queue {Queue} (MaxAttempts={MaxAttempts}, ExponentialBackoff=[{BackoffSchedule}], DLQ={Dlq}).",
                     RabbitMqConstants.NotificationQueue,
-                    RabbitMqConstants.ConsumerMaxRetryAttempts,
-                    RabbitMqConstants.ConsumerRetryDelayMs,
+                    MaxAttempts,
+                    string.Join(" -> ", schedule),
                     RabbitMqConstants.NotificationDeadLetterQueue);
 
                 await Task.Delay(Timeout.Infinite, stoppingToken);
@@ -116,7 +169,7 @@ public sealed class ExpenseEventsConsumerService(
         }
     }
 
-    private static async Task DeclareTopologyAsync(IChannel channel, CancellationToken cancellationToken)
+    private async Task DeclareTopologyAsync(IChannel channel, CancellationToken cancellationToken)
     {
         // 1. Main Topic Exchange
         await channel.ExchangeDeclareAsync(
@@ -147,33 +200,46 @@ public sealed class ExpenseEventsConsumerService(
             routingKey: RabbitMqConstants.NotificationDeadLetterQueue,
             cancellationToken: cancellationToken);
 
-        // 3. Delayed Retry Exchange & Retry Queue (TTL -> dead-letters back to main exchange preserving original routing key)
+        // 3. Exponential Backoff Retry Topology (Headers Exchange + Tiered TTL Queues -> avoids Head-of-Line blocking and preserves original routing key)
         await channel.ExchangeDeclareAsync(
             exchange: RabbitMqConstants.RetryExchange,
-            type: ExchangeType.Topic,
+            type: ExchangeType.Headers,
             durable: true,
             autoDelete: false,
             cancellationToken: cancellationToken);
 
-        var retryQueueArgs = new Dictionary<string, object?>
+        for (var retryNumber = 1; retryNumber < MaxAttempts; retryNumber++)
         {
-            ["x-message-ttl"] = RabbitMqConstants.ConsumerRetryDelayMs,
-            ["x-dead-letter-exchange"] = RabbitMqConstants.ExpenseExchange
-        };
+            var delayMs = ConsumerRetryPolicy.CalculateExponentialBackoffMs(retryNumber, BaseRetryDelayMs, MaxRetryDelayMs);
+            var retryQueueName = RabbitMqConstants.GetNotificationRetryQueueName(retryNumber);
 
-        await channel.QueueDeclareAsync(
-            queue: RabbitMqConstants.NotificationRetryQueue,
-            durable: true,
-            exclusive: false,
-            autoDelete: false,
-            arguments: retryQueueArgs,
-            cancellationToken: cancellationToken);
+            var retryQueueArgs = new Dictionary<string, object?>
+            {
+                ["x-message-ttl"] = delayMs,
+                ["x-dead-letter-exchange"] = RabbitMqConstants.ExpenseExchange
+            };
 
-        await channel.QueueBindAsync(
-            queue: RabbitMqConstants.NotificationRetryQueue,
-            exchange: RabbitMqConstants.RetryExchange,
-            routingKey: "#",
-            cancellationToken: cancellationToken);
+            await channel.QueueDeclareAsync(
+                queue: retryQueueName,
+                durable: true,
+                exclusive: false,
+                autoDelete: false,
+                arguments: retryQueueArgs,
+                cancellationToken: cancellationToken);
+
+            var bindingArgs = new Dictionary<string, object?>
+            {
+                ["x-match"] = "all",
+                [RabbitMqConstants.RetryTierHeader] = retryNumber.ToString(CultureInfo.InvariantCulture)
+            };
+
+            await channel.QueueBindAsync(
+                queue: retryQueueName,
+                exchange: RabbitMqConstants.RetryExchange,
+                routingKey: string.Empty,
+                arguments: bindingArgs,
+                cancellationToken: cancellationToken);
+        }
 
         // 4. Main Notification Queue wired to DLX/DLQ on Nack(requeue: false)
         var mainQueueArgs = new Dictionary<string, object?>
@@ -203,23 +269,28 @@ public sealed class ExpenseEventsConsumerService(
     {
         var decision = ConsumerRetryPolicy.EvaluateFailure(
             ea.BasicProperties?.Headers,
-            RabbitMqConstants.ConsumerMaxRetryAttempts);
+            MaxAttempts,
+            BaseRetryDelayMs,
+            MaxRetryDelayMs);
 
         if (decision.ShouldRetry)
         {
             logger.LogWarning(
                 exception,
-                "Failed consuming message {RoutingKey} on attempt {Attempt}/{MaxAttempts}; scheduling delayed retry ({DelayMs}ms).",
+                "Failed consuming message {RoutingKey} on attempt {Attempt}/{MaxAttempts}; scheduling exponential backoff retry #{Retry} ({DelayMs}ms via {RetryQueue}).",
                 ea.RoutingKey,
                 decision.AttemptNumber,
-                RabbitMqConstants.ConsumerMaxRetryAttempts,
-                RabbitMqConstants.ConsumerRetryDelayMs);
+                MaxAttempts,
+                decision.NextRetryCount,
+                decision.DelayMs,
+                decision.RetryQueueName);
 
             var headers = ea.BasicProperties?.Headers is not null
                 ? new Dictionary<string, object?>(ea.BasicProperties.Headers)
                 : new Dictionary<string, object?>();
 
             headers[RabbitMqConstants.RetryCountHeader] = decision.NextRetryCount;
+            headers[RabbitMqConstants.RetryTierHeader] = decision.NextRetryCount.ToString(CultureInfo.InvariantCulture);
             headers[RabbitMqConstants.LastErrorHeader] = exception.Message.Length > 500
                 ? exception.Message[..500]
                 : exception.Message;
@@ -249,7 +320,7 @@ public sealed class ExpenseEventsConsumerService(
             exception,
             "Exhausted {Attempt}/{MaxAttempts} attempts for message {RoutingKey}; routing to DLQ ({Dlq}) via BasicNack(requeue: false).",
             decision.AttemptNumber,
-            RabbitMqConstants.ConsumerMaxRetryAttempts,
+            MaxAttempts,
             ea.RoutingKey,
             RabbitMqConstants.NotificationDeadLetterQueue);
 
