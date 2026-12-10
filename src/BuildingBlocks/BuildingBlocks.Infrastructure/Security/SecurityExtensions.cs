@@ -194,16 +194,9 @@ public static class BuildingBlocksServiceCollectionExtensions
 
     public static IServiceCollection AddSwaggerWithJwt(
         this IServiceCollection services,
-        IConfiguration configuration,
         string title,
         string description)
     {
-        var keycloak = configuration.GetSection(KeycloakSettings.SectionName).Get<KeycloakSettings>()
-                       ?? new KeycloakSettings();
-        var publicAuthority = string.IsNullOrWhiteSpace(keycloak.PublicAuthority)
-            ? keycloak.Authority.TrimEnd('/')
-            : keycloak.PublicAuthority.TrimEnd('/');
-
         services.AddEndpointsApiExplorer();
         services.AddSwaggerGen(options =>
         {
@@ -221,37 +214,12 @@ public static class BuildingBlocksServiceCollectionExtensions
                 Scheme = "bearer",
                 BearerFormat = "JWT",
                 In = ParameterLocation.Header,
-                Description = "Keycloak JWT Bearer token giriniz. Örnek: Bearer {token}"
-            });
-
-            options.AddSecurityDefinition("OAuth2", new OpenApiSecurityScheme
-            {
-                Type = SecuritySchemeType.OAuth2,
-                Description = "Keycloak OAuth2 / OIDC (Authorization Code + PKCE)",
-                Flows = new OpenApiOAuthFlows
-                {
-                    AuthorizationCode = new OpenApiOAuthFlow
-                    {
-                        AuthorizationUrl = new Uri($"{publicAuthority}/protocol/openid-connect/auth"),
-                        TokenUrl = new Uri($"{publicAuthority}/protocol/openid-connect/token"),
-                        Scopes = new Dictionary<string, string>
-                        {
-                            ["openid"] = "OpenID Connect",
-                            ["profile"] = "User Profile",
-                            ["email"] = "Email Address"
-                        }
-                    }
-                }
+                Description = "Keycloak JWT Bearer token giriniz. Örnek: {token}"
             });
 
             options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
             {
                 [new OpenApiSecuritySchemeReference("Bearer", document)] = []
-            });
-
-            options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
-            {
-                [new OpenApiSecuritySchemeReference("OAuth2", document)] = ["openid", "profile", "email"]
             });
         });
 

@@ -24,7 +24,6 @@ builder.Services.Configure<RouteHandlerOptions>(options =>
 builder.Services.AddBuildingBlocksCore(builder.Configuration);
 builder.Services.AddJwtAuthenticationAndPolicies(builder.Configuration);
 builder.Services.AddSwaggerWithJwt(
-    builder.Configuration,
     "Izometri Notification Service API",
     "Multi-Tenant Asenkron Bildirim Mikroservisi (Keycloak OAuth2/OIDC + RabbitMQ + Polly HTTP Enrichment)");
 
@@ -42,9 +41,6 @@ app.UseSwaggerUI(options =>
 {
     options.SwaggerEndpoint("/swagger/v1/swagger.json", "Notification Service API v1");
     options.RoutePrefix = "swagger";
-    options.OAuthClientId(builder.Configuration["Keycloak:SwaggerClientId"] ?? "expense-platform-swagger");
-    options.OAuthAppName("Izometri Notification Service Swagger");
-    options.OAuthUsePkce();
 });
 
 app.UseAuthentication();

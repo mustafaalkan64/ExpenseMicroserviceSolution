@@ -21,7 +21,7 @@ Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Des
 | --- | --- |
 | **Mikroservis & Veri İzolasyonu** | 2 bağımsız .NET 10 API (`ExpenseService :5001`, `NotificationService :5002`) + **Database-per-Service** (`expense_db`, `notification_db`) |
 | **Multi-Tenancy (`BR-1`, `TR-2`)** | Fail-closed EF Core Global Query Filter (`TenantId ?? Guid.Empty`) + JWT `tenant_id` claim + Keycloak `{tenantCode}:{email}` tekilliği |
-| **Kimlik & Yetkilendirme (`TR-10`, `TB-2`)** | Keycloak 26 RS256 JWKS, standart OIDC `sub` & `realm_access.roles` (mükerrer claim yok), Swagger OAuth2 PKCE, Polly korumalı Keycloak Admin API |
+| **Kimlik & Yetkilendirme (`TR-10`, `TB-2`)** | Keycloak 26 RS256 JWKS, standart OIDC `sub` & `realm_access.roles` (mükerrer claim yok), Swagger Bearer JWT, Polly korumalı Keycloak Admin API |
 | **Onay İş Akışı (`BR-4`)** | `<= 5.000 TRY` tek adım (`HR`), `> 5.000 TRY` sıralı iki adım (`HR -> Admin`), döviz çevrimi (`TRY`, `USD`, `EUR`), zorunlu red nedeni |
 | **Mesajlaşma & Dayanıklılık (`TR-7`, `TB-1`)** | Transactional Outbox Pattern + RabbitMQ Topic Exchange + **Exponential Backoff** (`2 sn -> 4 sn`, 3 deneme) + DLX/DLQ + Idempotent Consumer + Polly HTTP Enrichment |
 | **Hata & İzlenebilirlik (`TB-6`)** | Exception yerine **Result Pattern** (`RFC 7807 ProblemDetails`), **Serilog + Seq** merkezi structured logging, uçtan uca `X-Correlation-Id`, Soft Delete + Audit Trail (`TR-3`) |
@@ -70,8 +70,8 @@ docker compose down -v && docker compose up --build
 
 | Bileşen | Adres | Kimlik Bilgisi / Not |
 | --- | --- | --- |
-| **ExpenseService Swagger UI** | `http://localhost:5001/swagger` | Bearer JWT veya Keycloak OAuth2 PKCE |
-| **NotificationService Swagger UI** | `http://localhost:5002/swagger` | Bearer JWT veya Keycloak OAuth2 PKCE |
+| **ExpenseService Swagger UI** | `http://localhost:5001/swagger` | Bearer JWT (`/api/auth/login` tokenı ile) |
+| **NotificationService Swagger UI** | `http://localhost:5002/swagger` | Bearer JWT (`/api/auth/login` tokenı ile) |
 | **Keycloak Admin Console** | `http://localhost:8090` | `admin` / `admin` — Realm: `izometri` |
 | **RabbitMQ Management UI** | `http://localhost:15674` | `guest` / `guest` |
 | **Seq Structured Log UI** | `http://localhost:5341` | Merkezi Serilog log arama & CorrelationId takibi (kimliksiz dev modu) |
