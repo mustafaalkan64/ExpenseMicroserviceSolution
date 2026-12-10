@@ -48,8 +48,11 @@ public static class DependencyInjection
 
         // Domain & Infra Services
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
-        services.AddSingleton<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddSingleton<ICurrencyConverter, ConfigurableCurrencyConverter>();
+        services.AddHttpClient<IIdentityProviderService, KeycloakIdentityProviderService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+        });
 
         // Messaging & Outbox (TR-7 & TB-1)
         services.AddSingleton<IRabbitMqConnectionProvider, RabbitMqConnectionProvider>();

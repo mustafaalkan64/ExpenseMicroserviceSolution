@@ -17,6 +17,18 @@ public static class SeedConstants
     public static readonly Guid HrRoleId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2");
     public static readonly Guid PersonelRoleId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3");
 
+    // Deterministic user IDs matching Keycloak izometri-realm.json user_id attributes
+    public static readonly Guid AcmeAdminUserId = Guid.Parse("33333333-3333-3333-3333-333333333301");
+    public static readonly Guid AcmeHrUserId = Guid.Parse("33333333-3333-3333-3333-333333333302");
+    public static readonly Guid AcmePersonelUserId = Guid.Parse("33333333-3333-3333-3333-333333333303");
+    public static readonly Guid AcmeHrAdminUserId = Guid.Parse("33333333-3333-3333-3333-333333333304");
+    public static readonly Guid AcmeSharedEmailUserId = Guid.Parse("33333333-3333-3333-3333-333333333305");
+
+    public static readonly Guid BetaAdminUserId = Guid.Parse("44444444-4444-4444-4444-444444444401");
+    public static readonly Guid BetaHrUserId = Guid.Parse("44444444-4444-4444-4444-444444444402");
+    public static readonly Guid BetaPersonelUserId = Guid.Parse("44444444-4444-4444-4444-444444444403");
+    public static readonly Guid BetaSharedEmailUserId = Guid.Parse("44444444-4444-4444-4444-444444444404");
+
     public const string DefaultPassword = "Password123!";
 }
 
@@ -48,20 +60,20 @@ public sealed class ExpenseDbSeeder(
 
         var hash = passwordHasher.Hash(SeedConstants.DefaultPassword);
 
-        // 3. ACME Users
-        var acmeAdmin = User.Create(acme.Id, "Ahmet Yılmaz (ACME Admin)", EmailAddress.Create("admin@acme.com"), hash, [adminRole]);
-        var acmeHr = User.Create(acme.Id, "Ayşe Demir (ACME HR)", EmailAddress.Create("hr@acme.com"), hash, [hrRole]);
-        var acmePersonel = User.Create(acme.Id, "Mehmet Kaya (ACME Personel)", EmailAddress.Create("personel@acme.com"), hash, [personelRole]);
+        // 3. ACME Users (IDs synced with Keycloak izometri-realm.json)
+        var acmeAdmin = User.Create(acme.Id, "Ahmet Yılmaz (ACME Admin)", EmailAddress.Create("admin@acme.com"), hash, [adminRole], SeedConstants.AcmeAdminUserId);
+        var acmeHr = User.Create(acme.Id, "Ayşe Demir (ACME HR)", EmailAddress.Create("hr@acme.com"), hash, [hrRole], SeedConstants.AcmeHrUserId);
+        var acmePersonel = User.Create(acme.Id, "Mehmet Kaya (ACME Personel)", EmailAddress.Create("personel@acme.com"), hash, [personelRole], SeedConstants.AcmePersonelUserId);
         // Multi-role user (BR-2: a user can have multiple roles)
-        var acmeHrAdmin = User.Create(acme.Id, "Zeynep Arslan (ACME HR+Admin)", EmailAddress.Create("hr.admin@acme.com"), hash, [hrRole, adminRole]);
+        var acmeHrAdmin = User.Create(acme.Id, "Zeynep Arslan (ACME HR+Admin)", EmailAddress.Create("hr.admin@acme.com"), hash, [hrRole, adminRole], SeedConstants.AcmeHrAdminUserId);
         // Same email in both ACME & BETA (demonstrates tenant-scoped email uniqueness)
-        var acmeSharedEmail = User.Create(acme.Id, "Ortak Kullanıcı (ACME)", EmailAddress.Create("ortak@izometri.com"), hash, [personelRole]);
+        var acmeSharedEmail = User.Create(acme.Id, "Ortak Kullanıcı (ACME)", EmailAddress.Create("ortak@izometri.com"), hash, [personelRole], SeedConstants.AcmeSharedEmailUserId);
 
         // 4. BETA Users
-        var betaAdmin = User.Create(beta.Id, "Can Öztürk (BETA Admin)", EmailAddress.Create("admin@beta.com"), hash, [adminRole]);
-        var betaHr = User.Create(beta.Id, "Elif Şahin (BETA HR)", EmailAddress.Create("hr@beta.com"), hash, [hrRole]);
-        var betaPersonel = User.Create(beta.Id, "Burak Çelik (BETA Personel)", EmailAddress.Create("personel@beta.com"), hash, [personelRole]);
-        var betaSharedEmail = User.Create(beta.Id, "Ortak Kullanıcı (BETA)", EmailAddress.Create("ortak@izometri.com"), hash, [personelRole]);
+        var betaAdmin = User.Create(beta.Id, "Can Öztürk (BETA Admin)", EmailAddress.Create("admin@beta.com"), hash, [adminRole], SeedConstants.BetaAdminUserId);
+        var betaHr = User.Create(beta.Id, "Elif Şahin (BETA HR)", EmailAddress.Create("hr@beta.com"), hash, [hrRole], SeedConstants.BetaHrUserId);
+        var betaPersonel = User.Create(beta.Id, "Burak Çelik (BETA Personel)", EmailAddress.Create("personel@beta.com"), hash, [personelRole], SeedConstants.BetaPersonelUserId);
+        var betaSharedEmail = User.Create(beta.Id, "Ortak Kullanıcı (BETA)", EmailAddress.Create("ortak@izometri.com"), hash, [personelRole], SeedConstants.BetaSharedEmailUserId);
 
         dbContext.Users.AddRange(
             acmeAdmin, acmeHr, acmePersonel, acmeHrAdmin, acmeSharedEmail,

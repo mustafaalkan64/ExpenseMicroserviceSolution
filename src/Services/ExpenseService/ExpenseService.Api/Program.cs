@@ -18,8 +18,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddBuildingBlocksCore(builder.Configuration);
 builder.Services.AddJwtAuthenticationAndPolicies(builder.Configuration);
 builder.Services.AddSwaggerWithJwt(
+    builder.Configuration,
     "Izometri Expense Service API",
-    "Multi-Tenant Kurumsal Harcama Yönetim Sistemi (Clean Architecture + DDD + CQRS + Vertical Slice)");
+    "Multi-Tenant Kurumsal Harcama Yönetim Sistemi (Keycloak OAuth2/OIDC + Clean Architecture + DDD + CQRS + VSA)");
 
 builder.Services.AddExpenseApplication();
 builder.Services.AddExpenseInfrastructure(builder.Configuration);
@@ -34,6 +35,9 @@ app.UseSwaggerUI(options =>
 {
     options.SwaggerEndpoint("/swagger/v1/swagger.json", "Expense Service API v1");
     options.RoutePrefix = "swagger";
+    options.OAuthClientId(builder.Configuration["Keycloak:SwaggerClientId"] ?? "expense-platform-swagger");
+    options.OAuthAppName("Izometri Expense Service Swagger");
+    options.OAuthUsePkce();
 });
 
 app.UseAuthentication();

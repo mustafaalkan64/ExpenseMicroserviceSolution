@@ -1,0 +1,399 @@
+{
+  "id": "izometri",
+  "realm": "izometri",
+  "displayName": "Izometri Expense Platform",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "duplicateEmailsAllowed": true,
+  "loginWithEmailAllowed": false,
+  "registrationEmailAsUsername": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": false,
+  "accessTokenLifespan": 7200,
+  "ssoSessionIdleTimeout": 7200,
+  "ssoSessionMaxLifespan": 36000,
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"tenant_id\",\"displayName\":\"Tenant ID\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"tenant_code\",\"displayName\":\"Tenant Code\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"user_id\",\"displayName\":\"Domain User ID\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}],\"unmanagedAttributePolicy\":\"ENABLED\"}"
+          ]
+        }
+      }
+    ]
+  },
+  "roles": {
+    "realm": [
+      {
+        "name": "Admin",
+        "description": "Tenant yönetici rolü"
+      },
+      {
+        "name": "HR",
+        "description": "İnsan kaynakları onay rolü"
+      },
+      {
+        "name": "Personel",
+        "description": "Standart çalışan rolü"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "expense-platform-api",
+      "name": "Izometri Expense Platform API",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "izometri-keycloak-client-secret-2026",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": true,
+      "redirectUris": [
+        "http://localhost:5001/*",
+        "http://localhost:5002/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5001",
+        "http://localhost:5002",
+        "+"
+      ],
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "tenant_code",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant_code",
+            "claim.name": "tenant_code",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "user_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "user_id",
+            "claim.name": "user_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "realm-roles-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "expense-platform-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "expense-platform-swagger",
+      "name": "Izometri Swagger UI Client",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": [
+        "http://localhost:5001/swagger/oauth2-redirect.html",
+        "http://localhost:5002/swagger/oauth2-redirect.html",
+        "http://localhost:5001/*",
+        "http://localhost:5002/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5001",
+        "http://localhost:5002",
+        "+"
+      ],
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "tenant_code",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant_code",
+            "claim.name": "tenant_code",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "user_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "user_id",
+            "claim.name": "user_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "realm-roles-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "expense-platform-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-expense-platform-api",
+      "enabled": true,
+      "serviceAccountClientId": "expense-platform-api",
+      "clientRoles": {
+        "realm-management": [
+          "manage-users",
+          "view-users",
+          "query-users",
+          "view-realm",
+          "manage-realm"
+        ]
+      }
+    },
+    {
+      "username": "acme:admin@acme.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ahmet",
+      "lastName": "Yılmaz (ACME Admin)",
+      "email": "admin@acme.com",
+      "attributes": {
+        "tenant_id": ["11111111-1111-1111-1111-111111111111"],
+        "tenant_code": ["ACME"],
+        "user_id": ["33333333-3333-3333-3333-333333333301"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["Admin"]
+    },
+    {
+      "username": "acme:hr@acme.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ayşe",
+      "lastName": "Demir (ACME HR)",
+      "email": "hr@acme.com",
+      "attributes": {
+        "tenant_id": ["11111111-1111-1111-1111-111111111111"],
+        "tenant_code": ["ACME"],
+        "user_id": ["33333333-3333-3333-3333-333333333302"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["HR"]
+    },
+    {
+      "username": "acme:personel@acme.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Mehmet",
+      "lastName": "Kaya (ACME Personel)",
+      "email": "personel@acme.com",
+      "attributes": {
+        "tenant_id": ["11111111-1111-1111-1111-111111111111"],
+        "tenant_code": ["ACME"],
+        "user_id": ["33333333-3333-3333-3333-333333333303"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["Personel"]
+    },
+    {
+      "username": "acme:hr.admin@acme.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Zeynep",
+      "lastName": "Arslan (ACME HR+Admin)",
+      "email": "hr.admin@acme.com",
+      "attributes": {
+        "tenant_id": ["11111111-1111-1111-1111-111111111111"],
+        "tenant_code": ["ACME"],
+        "user_id": ["33333333-3333-3333-3333-333333333304"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["HR", "Admin"]
+    },
+    {
+      "username": "acme:ortak@izometri.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ortak",
+      "lastName": "Kullanıcı (ACME)",
+      "email": "ortak@izometri.com",
+      "attributes": {
+        "tenant_id": ["11111111-1111-1111-1111-111111111111"],
+        "tenant_code": ["ACME"],
+        "user_id": ["33333333-3333-3333-3333-333333333305"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["Personel"]
+    },
+    {
+      "username": "beta:admin@beta.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Can",
+      "lastName": "Öztürk (BETA Admin)",
+      "email": "admin@beta.com",
+      "attributes": {
+        "tenant_id": ["22222222-2222-2222-2222-222222222222"],
+        "tenant_code": ["BETA"],
+        "user_id": ["44444444-4444-4444-4444-444444444401"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["Admin"]
+    },
+    {
+      "username": "beta:hr@beta.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Elif",
+      "lastName": "Şahin (BETA HR)",
+      "email": "hr@beta.com",
+      "attributes": {
+        "tenant_id": ["22222222-2222-2222-2222-222222222222"],
+        "tenant_code": ["BETA"],
+        "user_id": ["44444444-4444-4444-4444-444444444402"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["HR"]
+    },
+    {
+      "username": "beta:personel@beta.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Burak",
+      "lastName": "Çelik (BETA Personel)",
+      "email": "personel@beta.com",
+      "attributes": {
+        "tenant_id": ["22222222-2222-2222-2222-222222222222"],
+        "tenant_code": ["BETA"],
+        "user_id": ["44444444-4444-4444-4444-444444444403"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["Personel"]
+    },
+    {
+      "username": "beta:ortak@izometri.com",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ortak",
+      "lastName": "Kullanıcı (BETA)",
+      "email": "ortak@izometri.com",
+      "attributes": {
+        "tenant_id": ["22222222-2222-2222-2222-222222222222"],
+        "tenant_code": ["BETA"],
+        "user_id": ["44444444-4444-4444-4444-444444444404"]
+      },
+      "credentials": [
+        { "type": "password", "value": "Password123!", "temporary": false }
+      ],
+      "realmRoles": ["Personel"]
+    }
+  ]
+}

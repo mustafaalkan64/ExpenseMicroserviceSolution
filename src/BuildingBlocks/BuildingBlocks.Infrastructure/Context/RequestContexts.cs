@@ -58,12 +58,22 @@ public sealed class CurrentUserService(IHttpContextAccessor httpContextAccessor)
         }
     }
 
-    public string? Email => Principal?.FindFirstValue(ClaimTypes.Email);
+    public string? Email =>
+        Principal?.FindFirstValue(ClaimTypes.Email)
+        ?? Principal?.FindFirstValue("email");
 
-    public string? FullName => Principal?.FindFirstValue(ClaimTypes.Name);
+    public string? FullName =>
+        Principal?.FindFirstValue(ClaimTypes.Name)
+        ?? Principal?.FindFirstValue("name")
+        ?? Principal?.FindFirstValue("preferred_username");
 
     public IReadOnlyCollection<string> Roles =>
-        Principal?.FindAll(ClaimTypes.Role).Select(c => c.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+        Principal?
+            .FindAll(ClaimTypes.Role)
+            .Concat(Principal.FindAll("roles"))
+            .Select(c => c.Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray()
         ?? [];
 
     public bool IsInRole(string role) =>

@@ -19,7 +19,9 @@ public sealed record LoginResponse(
     string TenantCode,
     string FullName,
     string Email,
-    IReadOnlyList<string> Roles);
+    IReadOnlyList<string> Roles,
+    string? RefreshToken = null,
+    int ExpiresIn = 7200);
 
 public sealed class LoginCommandValidator : AbstractValidator<LoginCommand>
 {
@@ -42,8 +44,7 @@ public sealed class LoginCommandHandler(
     ITenantRepository tenantRepository,
     IUserRepository userRepository,
     ITenantContext tenantContext,
-    IPasswordHasher passwordHasher,
-    IJwtTokenGenerator jwtTokenGenerator)
+    IIdentityProviderService identityProviderService)
     : IRequestHandler<LoginCommand, Result<LoginResponse>>
 {
     private static readonly Error InvalidCredentialsError =
@@ -51,7 +52,8 @@ public sealed class LoginCommandHandler(
 
     public async Task<Result<LoginResponse>> Handle(LoginCommand request, CancellationToken cancellationToken)
     {
-        var tenant = await tenantRepository.GetByCodeAsync(request.TenantCode.Trim().ToUpperInvariant(), cancellationToken);
+        var normalizedTenantCode = request.TenantCode.Trim().ToUpperInvariant();
+        var tenant = await tenantRepository.GetByCodeAsync(normalizedTenantCode, cancellationToken);
         if (tenant is null || !tenant.IsActive)
             return InvalidCredentialsError;
 
@@ -59,20 +61,27 @@ public sealed class LoginCommandHandler(
 
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var user = await userRepository.GetByEmailForTenantAsync(tenant.Id, normalizedEmail, cancellationToken);
-        if (user is null || !user.IsActive || !passwordHasher.Verify(request.Password, user.PasswordHash))
+        if (user is null || !user.IsActive)
             return InvalidCredentialsError;
 
+        var tokenResult = await identityProviderService.LoginAsync(
+            tenant.Code, normalizedEmail, request.Password, cancellationToken);
+
+        if (tokenResult.IsFailure)
+            return tokenResult.Error;
+
         var roles = user.GetActiveRoleNames();
-        var token = jwtTokenGenerator.GenerateToken(user, tenant, roles);
 
         return new LoginResponse(
-            token,
+            tokenResult.Value.AccessToken,
             user.Id,
             tenant.Id,
             tenant.Code,
             user.FullName,
             user.Email.Value,
-            roles);
+            roles,
+            tokenResult.Value.RefreshToken,
+            tokenResult.Value.ExpiresIn);
     }
 }
 

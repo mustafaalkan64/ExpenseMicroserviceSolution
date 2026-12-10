@@ -86,8 +86,9 @@ flowchart TB
 | --- | --- | --- | --- | --- |
 | `izometri-postgres` | `postgres:16-alpine` | `5432 -> 5432` | `pg_isready -U postgres` (5sn aralık, 10 deneme) | `./docker/postgres-init/init-databases.sql` ile ilk açılışta `expense_db` ve `notification_db` veritabanlarını oluşturur. Veriler `postgres_data` volume'unda kalıcıdır. |
 | `izometri-rabbitmq` | `rabbitmq:3.13-management-alpine` | `5672 -> 5672` (AMQP)<br/>`15672 -> 15672` (UI) | `rabbitmq-diagnostics -q ping` (5sn aralık, 10 deneme) | Event broker ve RabbitMQ Management UI (`guest` / `guest`). |
-| `izometri-expense-service` | Multi-stage Dockerfile (`sdk:10.0` -> `aspnet:10.0`) | `5001 -> 8080` | `postgres` (healthy) & `rabbitmq` (healthy) | Auth, kullanıcı/rol yönetimi, harcama CRUD/onay iş akışı ve Outbox yayını. |
-| `izometri-notification-service` | Multi-stage Dockerfile (`sdk:10.0` -> `aspnet:10.0`) | `5002 -> 8080` | `postgres` (healthy), `rabbitmq` (healthy), `expense-service` (started) | RabbitMQ consumer, Polly HTTP detay zenginleştirme ve bildirim API'si. |
+| `izometri-keycloak` | `quay.io/keycloak/keycloak:26.0` | `8090 -> 8080` (`KEYCLOAK_PORT`) | `/realms/izometri/.well-known/openid-configuration` | OAuth 2.0 / OIDC Identity Provider (`izometri` realm'ı, roller, protocol mapper'lar ve 9 seed kullanıcısı `docker/keycloak/izometri-realm.json` ile otomatik import edilir). Admin konsolu: `admin` / `admin`. |
+| `izometri-expense-service` | Multi-stage Dockerfile (`sdk:10.0` -> `aspnet:10.0`) | `5001 -> 8080` | `postgres` (healthy), `rabbitmq` (healthy), `keycloak` (healthy) | Keycloak OAuth2 login + Admin API kullanıcı/rol senkronizasyonu, harcama CRUD/onay iş akışı ve Outbox yayını. |
+| `izometri-notification-service` | Multi-stage Dockerfile (`sdk:10.0` -> `aspnet:10.0`) | `5002 -> 8080` | `postgres` (healthy), `rabbitmq` (healthy), `keycloak` (healthy), `expense-service` (started) | Keycloak RS256 JWT doğrulaması, RabbitMQ consumer, Polly HTTP detay zenginleştirme ve bildirim API'si. |
 
 - **Veritabanı Dayanıklılığı:** Her iki servisin `DbContext` tanımında `npgsql.EnableRetryOnFailure(3)` etkindir.
 - **Otomatik Migration & Seed:** Başlangıçta `ExpenseService` (`Database:AutoMigrateAndSeed=true`) migration + idempotent seed çalıştırır; `NotificationService` (`Database:AutoMigrate=true`) kendi migration'larını uygular.
@@ -103,10 +104,11 @@ docker compose up --build
 ```
 
 Servis adresleri:
-- **Expense Service Swagger UI:** `http://localhost:5001/swagger`
-- **Notification Service Swagger UI:** `http://localhost:5002/swagger`
-- **RabbitMQ Management UI:** `http://localhost:15672` (`guest` / `guest`)
-- **PostgreSQL:** `localhost:5432` (`postgres` / `postgres`, veritabanları: `expense_db`, `notification_db`)
+- **Keycloak Admin Console:** `http://localhost:8090` (`admin` / `admin`, Realm: `izometri`)
+- **Expense Service Swagger UI (OAuth2 + Bearer):** `http://localhost:5001/swagger`
+- **Notification Service Swagger UI (OAuth2 + Bearer):** `http://localhost:5002/swagger`
+- **RabbitMQ Management UI:** `http://localhost:15674` (`guest` / `guest`)
+- **PostgreSQL:** `localhost:5435` (`postgres` / `postgres`, veritabanları: `expense_db`, `notification_db`)
 
 ### 2. Lokal .NET 10 SDK ile Derleme, Çalıştırma ve Test
 
@@ -170,7 +172,7 @@ Tüm test kullanıcılarının ortak şifresi: **`Password123!`**
 | **TR-6** | Repository & Unit of Work | `IGenericRepository<T>`, özelleştirilmiş domain repository'leri ve `EfUnitOfWork<TDbContext>` |
 | **TR-8** | Validasyon | MediatR `ValidationBehavior` (FluentValidation DTO doğrulamaları) + Rich Domain / Value Object iş kuralı doğrulamaları |
 | **TR-9** | ORM & Database | EF Core 10 + Npgsql (PostgreSQL 16), Code-First Migrations, Global Query Filters (`TenantId` + `!IsDeleted`) |
-| **TR-10** | Authentication | JWT Bearer (`HS256`, `POST /api/auth/login`, `user_id`, `tenant_id`, `tenant_code`, `role` claim'leri) + PBKDF2-SHA256 şifre hashleme *(TB-2 OAuth2.0 yerine TR-10 kapsamındaki Login + JWT akışı uygulanmıştır)* |
+| **TR-10 / TB-2** | Authentication & OAuth 2.0 (Keycloak) | Keycloak 26 OAuth 2.0 / OIDC (`izometri` realm'ı, RS256 JWKS doğrulama, `tenant_id`, `tenant_code`, `user_id`, `roles` protocol mapper'ları), `POST /api/auth/login` Keycloak token proxy, Swagger OAuth2 PKCE + Keycloak Admin API kullanıcı/rol senkronizasyonu |
 | **TB-1** | Outbox Pattern | `OutboxDomainEventsInterceptor` (DB transaction içinde atomik `outbox_messages` kaydı) + `OutboxProcessorService` background worker |
 | **TB-3** | Unit Testing | `ExpenseService.UnitTests` & `NotificationService.UnitTests` (xUnit + Moq + FluentAssertions + EF InMemory) |
 | **TB-4** | Docker Support | `docker-compose.yml` (PostgreSQL + RabbitMQ + 2 API) + multi-stage Dockerfile'lar |

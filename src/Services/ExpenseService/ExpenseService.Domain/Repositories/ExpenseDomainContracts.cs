@@ -1,4 +1,5 @@
 using BuildingBlocks.Domain.Abstractions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Domain.Entities;
 using ExpenseService.Domain.ValueObjects;
 
@@ -15,9 +16,40 @@ public interface IPasswordHasher
     bool Verify(string password, string passwordHash);
 }
 
-public interface IJwtTokenGenerator
+public sealed record IdentityTokenResponse(
+    string AccessToken,
+    string? RefreshToken,
+    int ExpiresIn,
+    string TokenType);
+
+public interface IIdentityProviderService
 {
-    string GenerateToken(User user, Tenant tenant, IReadOnlyCollection<string> roles);
+    Task<Result<IdentityTokenResponse>> LoginAsync(
+        string tenantCode,
+        string email,
+        string password,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> CreateUserAsync(
+        Guid userId,
+        Guid tenantId,
+        string tenantCode,
+        string fullName,
+        string email,
+        string password,
+        IReadOnlyCollection<string> roles,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> ReplaceUserRolesAsync(
+        string tenantCode,
+        string email,
+        IReadOnlyCollection<string> roles,
+        CancellationToken cancellationToken = default);
+
+    Task<Result> DisableUserAsync(
+        string tenantCode,
+        string email,
+        CancellationToken cancellationToken = default);
 }
 
 public interface ITenantRepository : IGenericRepository<Tenant>

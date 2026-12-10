@@ -52,8 +52,10 @@ public sealed class UpdateUserRolesCommandValidator : AbstractValidator<UpdateUs
 }
 
 public sealed class UpdateUserRolesCommandHandler(
+    ITenantRepository tenantRepository,
     IUserRepository userRepository,
     IRoleRepository roleRepository,
+    IIdentityProviderService identityProviderService,
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IUnitOfWork unitOfWork)
@@ -65,9 +67,22 @@ public sealed class UpdateUserRolesCommandHandler(
         if (user is null)
             return Error.NotFound("User", request.UserId);
 
+        var tenant = await tenantRepository.GetByIdAsync(user.TenantId, cancellationToken);
+        if (tenant is null)
+            return Error.NotFound("Tenant", user.TenantId);
+
         var roles = await roleRepository.GetByNamesAsync(request.Roles, cancellationToken);
         if (roles.Count == 0)
             return Error.Failure("roles_not_found", "Belirtilen roller bulunamadı.");
+
+        var idpResult = await identityProviderService.ReplaceUserRolesAsync(
+            tenant.Code,
+            user.Email.Value,
+            roles.Select(r => r.Name).ToArray(),
+            cancellationToken);
+
+        if (idpResult.IsFailure)
+            return idpResult.Error;
 
         var replaceResult = user.ReplaceRoles(roles, currentUserService.UserId, dateTimeProvider.UtcNow);
         if (replaceResult.IsFailure)
@@ -90,7 +105,9 @@ public sealed class UpdateUserRolesCommandHandler(
 public sealed record DeleteUserCommand(Guid UserId) : IRequest<Result>;
 
 public sealed class DeleteUserCommandHandler(
+    ITenantRepository tenantRepository,
     IUserRepository userRepository,
+    IIdentityProviderService identityProviderService,
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IUnitOfWork unitOfWork)
@@ -104,6 +121,15 @@ public sealed class DeleteUserCommandHandler(
         var user = await userRepository.GetByIdAsync(request.UserId, cancellationToken);
         if (user is null)
             return Error.NotFound("User", request.UserId);
+
+        var tenant = await tenantRepository.GetByIdAsync(user.TenantId, cancellationToken);
+        if (tenant is not null)
+        {
+            var idpResult = await identityProviderService.DisableUserAsync(
+                tenant.Code, user.Email.Value, cancellationToken);
+            if (idpResult.IsFailure)
+                return idpResult.Error;
+        }
 
         userRepository.SoftDelete(user, currentUserService.UserId, dateTimeProvider.UtcNow);
         await unitOfWork.SaveChangesAsync(cancellationToken);

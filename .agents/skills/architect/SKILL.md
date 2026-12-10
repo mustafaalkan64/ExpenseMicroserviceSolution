@@ -55,7 +55,14 @@ Use this skill to preserve Clean Architecture, DDD richness, fail-closed Multi-T
   - Never call raw SQL `DELETE` or bypass `AuditAndSoftDeleteInterceptor`.
   - Removing child join records (e.g., `User.ReplaceRoles`) MUST soft-delete removed entries.
 
-## 4. Security & Middleware Ordering
+## 4. Security, Keycloak OAuth2/OIDC & Middleware Ordering
+
+- **Keycloak OIDC / RS256 Authentication (`TB-2`, `TR-10`):**
+  - Both `ExpenseService` and `NotificationService` validate RS256 JWTs issued by Keycloak realm `izometri` (`docker/keycloak/izometri-realm.json`).
+  - `ValidIssuers` accepts both internal (`Keycloak:Authority`, e.g., `http://keycloak:8080/realms/izometri`) and browser-facing (`Keycloak:PublicAuthority`, e.g., `http://localhost:8090/realms/izometri`) issuers.
+  - `KeycloakClaimsMapper.MapKeycloakClaims` maps `roles` and `realm_access.roles` to `ClaimTypes.Role` so `AdminOnly`, `HrOrAdmin`, and `AuthenticatedUser` policies work uniformly.
+  - Multi-tenant email uniqueness uses `duplicateEmailsAllowed: true` and tenant-prefixed Keycloak usernames (`{tenantCode}:{email}`, e.g., `acme:ortak@izometri.com`).
+  - `POST /api/auth/login` delegates to Keycloak Token Endpoint; `POST/PUT/DELETE /api/users` synchronizes with Keycloak Admin REST API via `IIdentityProviderService` (`KeycloakIdentityProviderService`).
 
 Maintain exact middleware order in both `Program.cs` files:
 1. `CorrelationIdMiddleware` (must be first so every log and error carries `X-Correlation-Id`)

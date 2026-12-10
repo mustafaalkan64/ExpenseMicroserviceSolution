@@ -31,6 +31,27 @@ services:
       timeout: 5s
       retries: 10
 
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: izometri-keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "${KEYCLOAK_PORT:-8090}:8080"
+    volumes:
+      - ./docker/keycloak:/opt/keycloak/data/import:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/izometri/.well-known/openid-configuration HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '\"issuer\"' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 25
+      start_period: 15s
+
   expense-service:
     build:
       context: .
@@ -41,6 +62,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      keycloak:
+        condition: service_healthy
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__ExpenseDb: Host=postgres;Port=5432;Database=expense_db;Username=postgres;Password=postgres
@@ -48,6 +71,15 @@ services:
       RabbitMq__Port: 5672
       RabbitMq__UserName: guest
       RabbitMq__Password: guest
+      Keycloak__Authority: http://keycloak:8080/realms/izometri
+      Keycloak__PublicAuthority: http://localhost:8090/realms/izometri
+      Keycloak__MetadataAddress: http://keycloak:8080/realms/izometri/.well-known/openid-configuration
+      Keycloak__AdminBaseUrl: http://keycloak:8080
+      Keycloak__Realm: izometri
+      Keycloak__Audience: expense-platform-api
+      Keycloak__ClientId: expense-platform-api
+      Keycloak__ClientSecret: izometri-keycloak-client-secret-2026
+      Keycloak__SwaggerClientId: expense-platform-swagger
       Database__AutoMigrateAndSeed: "true"
     ports:
       - "5001:8080"
@@ -62,6 +94,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      keycloak:
+        condition: service_healthy
       expense-service:
         condition: service_started
     environment:
@@ -71,6 +105,11 @@ services:
       RabbitMq__Port: 5672
       RabbitMq__UserName: guest
       RabbitMq__Password: guest
+      Keycloak__Authority: http://keycloak:8080/realms/izometri
+      Keycloak__PublicAuthority: http://localhost:8090/realms/izometri
+      Keycloak__MetadataAddress: http://keycloak:8080/realms/izometri/.well-known/openid-configuration
+      Keycloak__Audience: expense-platform-api
+      Keycloak__SwaggerClientId: expense-platform-swagger
       Services__ExpenseServiceBaseUrl: http://expense-service:8080
       Database__AutoMigrate: "true"
     ports:

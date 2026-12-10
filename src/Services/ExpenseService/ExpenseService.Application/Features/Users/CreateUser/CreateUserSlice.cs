@@ -55,9 +55,10 @@ public sealed class CreateUserCommandValidator : AbstractValidator<CreateUserCom
 
 public sealed class CreateUserCommandHandler(
     ITenantContext tenantContext,
+    ITenantRepository tenantRepository,
     IUserRepository userRepository,
     IRoleRepository roleRepository,
-    IPasswordHasher passwordHasher,
+    IIdentityProviderService identityProviderService,
     IUnitOfWork unitOfWork)
     : IRequestHandler<CreateUserCommand, Result<UserResponse>>
 {
@@ -65,6 +66,10 @@ public sealed class CreateUserCommandHandler(
     {
         if (tenantContext.TenantId is not { } tenantId || tenantId == Guid.Empty)
             return Error.Unauthorized("Tenant bilgisi bulunamadı.");
+
+        var tenant = await tenantRepository.GetByIdAsync(tenantId, cancellationToken);
+        if (tenant is null || !tenant.IsActive)
+            return Error.Unauthorized("Tenant bilgisi bulunamadı veya pasif.");
 
         var emailResult = EmailAddress.TryCreate(request.Email);
         if (emailResult.IsFailure)
@@ -79,8 +84,20 @@ public sealed class CreateUserCommandHandler(
         if (roles.Count == 0)
             return Error.Failure("roles_not_found", "Belirtilen roller sistemde bulunamadı.");
 
-        var passwordHash = passwordHasher.Hash(request.Password);
-        var user = User.Create(tenantId, request.FullName, email, passwordHash, roles);
+        var user = User.Create(tenantId, request.FullName, email, "KEYCLOAK_MANAGED", roles);
+
+        var idpResult = await identityProviderService.CreateUserAsync(
+            user.Id,
+            tenant.Id,
+            tenant.Code,
+            user.FullName,
+            user.Email.Value,
+            request.Password,
+            user.GetActiveRoleNames(),
+            cancellationToken);
+
+        if (idpResult.IsFailure)
+            return idpResult.Error;
 
         await userRepository.AddAsync(user, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);

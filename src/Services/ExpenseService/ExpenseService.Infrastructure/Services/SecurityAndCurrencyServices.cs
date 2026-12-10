@@ -1,16 +1,8 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Text;
-using BuildingBlocks.Application.Security;
-using BuildingBlocks.Infrastructure.Security;
-using ExpenseService.Domain.Entities;
 using ExpenseService.Domain.Enums;
 using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Tokens;
 
 namespace ExpenseService.Infrastructure.Services;
 
@@ -38,42 +30,6 @@ public sealed class Pbkdf2PasswordHasher : IPasswordHasher
         var actualHash = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expectedHash.Length);
 
         return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
-    }
-}
-
-public sealed class JwtTokenGenerator(IOptions<JwtSettings> jwtOptions) : IJwtTokenGenerator
-{
-    private readonly JwtSettings _settings = jwtOptions.Value;
-
-    public string GenerateToken(User user, Tenant tenant, IReadOnlyCollection<string> roles)
-    {
-        var claims = new List<Claim>
-        {
-            new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
-            new(CustomClaimTypes.UserId, user.Id.ToString()),
-            new(CustomClaimTypes.TenantId, tenant.Id.ToString()),
-            new(CustomClaimTypes.TenantCode, tenant.Code),
-            new(ClaimTypes.Name, user.FullName),
-            new(ClaimTypes.Email, user.Email.Value)
-        };
-
-        foreach (var role in roles)
-        {
-            claims.Add(new Claim(ClaimTypes.Role, role));
-        }
-
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_settings.SecretKey));
-        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-        var token = new JwtSecurityToken(
-            issuer: _settings.Issuer,
-            audience: _settings.Audience,
-            claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(_settings.ExpirationMinutes),
-            signingCredentials: credentials);
-
-        return new JwtSecurityTokenHandler().WriteToken(token);
     }
 }
 

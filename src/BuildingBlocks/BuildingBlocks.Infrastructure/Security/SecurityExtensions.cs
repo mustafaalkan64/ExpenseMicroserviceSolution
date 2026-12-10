@@ -1,4 +1,5 @@
-using System.Text;
+using System.Security.Claims;
+using System.Text.Json;
 using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Infrastructure.Context;
@@ -10,19 +11,92 @@ using Microsoft.OpenApi;
 
 namespace BuildingBlocks.Infrastructure.Security;
 
-public sealed class JwtSettings
+public sealed class KeycloakSettings
 {
-    public const string SectionName = "Jwt";
-    public string SecretKey { get; set; } = string.Empty;
-    public string Issuer { get; set; } = "Izometri.ExpensePlatform";
-    public string Audience { get; set; } = "Izometri.ExpensePlatform.Clients";
-    public int ExpirationMinutes { get; set; } = 120;
+    public const string SectionName = "Keycloak";
+    public string Authority { get; set; } = "http://localhost:8090/realms/izometri";
+    public string PublicAuthority { get; set; } = "http://localhost:8090/realms/izometri";
+    public string? MetadataAddress { get; set; }
+    public string AdminBaseUrl { get; set; } = "http://localhost:8090";
+    public string Realm { get; set; } = "izometri";
+    public string Audience { get; set; } = "expense-platform-api";
+    public string ClientId { get; set; } = "expense-platform-api";
+    public string ClientSecret { get; set; } = "izometri-keycloak-client-secret-2026";
+    public string SwaggerClientId { get; set; } = "expense-platform-swagger";
 }
 
 public sealed class InternalServiceAuthSettings
 {
     public const string SectionName = "InternalAuth";
     public string ApiKey { get; set; } = "izometri-internal-service-secret-key-2026";
+}
+
+public static class KeycloakClaimsMapper
+{
+    public static void MapKeycloakClaims(ClaimsPrincipal? principal)
+    {
+        if (principal?.Identity is not ClaimsIdentity identity)
+            return;
+
+        var existingRoles = identity.FindAll(ClaimTypes.Role)
+            .Select(c => c.Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // 1. Direct "roles" claim mapped by Keycloak oidc-usermodel-realm-role-mapper
+        foreach (var roleClaim in identity.FindAll("roles").ToList())
+        {
+            if (!string.IsNullOrWhiteSpace(roleClaim.Value) && existingRoles.Add(roleClaim.Value))
+            {
+                identity.AddClaim(new Claim(ClaimTypes.Role, roleClaim.Value));
+            }
+        }
+
+        // 2. Fallback: standard Keycloak "realm_access": { "roles": [...] } JSON claim
+        var realmAccess = identity.FindFirst("realm_access")?.Value;
+        if (!string.IsNullOrWhiteSpace(realmAccess))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(realmAccess);
+                if (doc.RootElement.TryGetProperty("roles", out var rolesElement) &&
+                    rolesElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var role in rolesElement.EnumerateArray())
+                    {
+                        var roleName = role.GetString();
+                        if (!string.IsNullOrWhiteSpace(roleName) && existingRoles.Add(roleName))
+                        {
+                            identity.AddClaim(new Claim(ClaimTypes.Role, roleName));
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Ignore malformed realm_access claim
+            }
+        }
+
+        // 3. Ensure ClaimTypes.Name and ClaimTypes.Email are populated from OIDC claims
+        if (!identity.HasClaim(c => c.Type == ClaimTypes.Name))
+        {
+            var name = identity.FindFirst("name")?.Value
+                       ?? identity.FindFirst("preferred_username")?.Value;
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                identity.AddClaim(new Claim(ClaimTypes.Name, name));
+            }
+        }
+
+        if (!identity.HasClaim(c => c.Type == ClaimTypes.Email))
+        {
+            var email = identity.FindFirst("email")?.Value;
+            if (!string.IsNullOrWhiteSpace(email))
+            {
+                identity.AddClaim(new Claim(ClaimTypes.Email, email));
+            }
+        }
+    }
 }
 
 public static class BuildingBlocksServiceCollectionExtensions
@@ -38,7 +112,7 @@ public static class BuildingBlocksServiceCollectionExtensions
         services.AddSingleton<IDateTimeProvider, SystemDateTimeProvider>();
         services.AddScoped<Persistence.AuditAndSoftDeleteInterceptor>();
 
-        services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));
+        services.Configure<KeycloakSettings>(configuration.GetSection(KeycloakSettings.SectionName));
         services.Configure<InternalServiceAuthSettings>(configuration.GetSection(InternalServiceAuthSettings.SectionName));
         services.Configure<Messaging.RabbitMqSettings>(configuration.GetSection(Messaging.RabbitMqSettings.SectionName));
 
@@ -49,10 +123,18 @@ public static class BuildingBlocksServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var jwtSettings = configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>()
-                          ?? throw new InvalidOperationException("JWT configuration section 'Jwt' is missing.");
+        var keycloak = configuration.GetSection(KeycloakSettings.SectionName).Get<KeycloakSettings>()
+                       ?? new KeycloakSettings();
 
-        var keyBytes = Encoding.UTF8.GetBytes(jwtSettings.SecretKey);
+        var authority = keycloak.Authority.TrimEnd('/');
+        var publicAuthority = string.IsNullOrWhiteSpace(keycloak.PublicAuthority)
+            ? authority
+            : keycloak.PublicAuthority.TrimEnd('/');
+
+        var validIssuers = new[] { authority, publicAuthority }
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
         services
             .AddAuthentication(options =>
@@ -62,18 +144,33 @@ public static class BuildingBlocksServiceCollectionExtensions
             })
             .AddJwtBearer(options =>
             {
+                options.Authority = authority;
+                if (!string.IsNullOrWhiteSpace(keycloak.MetadataAddress))
+                {
+                    options.MetadataAddress = keycloak.MetadataAddress;
+                }
                 options.RequireHttpsMetadata = false;
                 options.SaveToken = true;
+                options.MapInboundClaims = false;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuerSigningKey = true,
-                    IssuerSigningKey = new SymmetricSecurityKey(keyBytes),
                     ValidateIssuer = true,
-                    ValidIssuer = jwtSettings.Issuer,
+                    ValidIssuers = validIssuers,
                     ValidateAudience = true,
-                    ValidAudience = jwtSettings.Audience,
+                    ValidAudience = keycloak.Audience,
                     ValidateLifetime = true,
-                    ClockSkew = TimeSpan.FromSeconds(30)
+                    ClockSkew = TimeSpan.FromSeconds(30),
+                    NameClaimType = ClaimTypes.Name,
+                    RoleClaimType = ClaimTypes.Role
+                };
+                options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        KeycloakClaimsMapper.MapKeycloakClaims(context.Principal);
+                        return Task.CompletedTask;
+                    }
                 };
             });
 
@@ -90,9 +187,16 @@ public static class BuildingBlocksServiceCollectionExtensions
 
     public static IServiceCollection AddSwaggerWithJwt(
         this IServiceCollection services,
+        IConfiguration configuration,
         string title,
         string description)
     {
+        var keycloak = configuration.GetSection(KeycloakSettings.SectionName).Get<KeycloakSettings>()
+                       ?? new KeycloakSettings();
+        var publicAuthority = string.IsNullOrWhiteSpace(keycloak.PublicAuthority)
+            ? keycloak.Authority.TrimEnd('/')
+            : keycloak.PublicAuthority.TrimEnd('/');
+
         services.AddEndpointsApiExplorer();
         services.AddSwaggerGen(options =>
         {
@@ -110,12 +214,37 @@ public static class BuildingBlocksServiceCollectionExtensions
                 Scheme = "bearer",
                 BearerFormat = "JWT",
                 In = ParameterLocation.Header,
-                Description = "JWT Bearer token giriniz. Örnek: Bearer {token}"
+                Description = "Keycloak JWT Bearer token giriniz. Örnek: Bearer {token}"
+            });
+
+            options.AddSecurityDefinition("OAuth2", new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.OAuth2,
+                Description = "Keycloak OAuth2 / OIDC (Authorization Code + PKCE)",
+                Flows = new OpenApiOAuthFlows
+                {
+                    AuthorizationCode = new OpenApiOAuthFlow
+                    {
+                        AuthorizationUrl = new Uri($"{publicAuthority}/protocol/openid-connect/auth"),
+                        TokenUrl = new Uri($"{publicAuthority}/protocol/openid-connect/token"),
+                        Scopes = new Dictionary<string, string>
+                        {
+                            ["openid"] = "OpenID Connect",
+                            ["profile"] = "User Profile",
+                            ["email"] = "Email Address"
+                        }
+                    }
+                }
             });
 
             options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
             {
                 [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+            });
+
+            options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+            {
+                [new OpenApiSecuritySchemeReference("OAuth2", document)] = ["openid", "profile", "email"]
             });
         });
 
