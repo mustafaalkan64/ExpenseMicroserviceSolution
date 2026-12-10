@@ -1,0 +1,15 @@
+## .NET / Visual Studio / Rider
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.cache
+*.log
+TestResults/
+coverage/
+*.db
+*.db-shm
+*.db-wal
+.env
