@@ -1,353 +1,320 @@
-# Kurumsal Harcama Yönetim Sistemi (.NET 10)
+# Kurumsal Harcama Yönetim Sistemi
 
-Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Design (DDD)**, **CQRS (MediatR)**, **Vertical Slice Architecture (VSA)** ve **Transactional Outbox Pattern** prensipleriyle **.NET 10** üzerinde geliştirilmiş mikroservis tabanlı **Kurumsal Harcama Yönetim Sistemi**.
+![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square&logo=dotnet)
+![Keycloak 26](https://img.shields.io/badge/Keycloak-26.0%20OIDC-4D4D4D?style=flat-square&logo=keycloak)
+![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![RabbitMQ 3.13](https://img.shields.io/badge/RabbitMQ-3.13%20Topic%20%2B%20DLQ-FF6600?style=flat-square&logo=rabbitmq&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
+![Tests](https://img.shields.io/badge/Tests-113%20Passing-2EA44F?style=flat-square)
+
+Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Design (DDD)**, **CQRS (MediatR)**, **Vertical Slice Architecture (VSA)**, **Result Pattern** ve **Transactional Outbox Pattern** prensipleriyle **.NET 10** üzerinde geliştirilmiş mikroservis tabanlı kurumsal harcama ve asenkron bildirim platformu.
+
+> [!NOTE]
+> Kimlik doğrulama, kullanıcı yönetimi ve statik roller (`Admin`, `HR`, `Personel`) **%100 Keycloak 26 (OAuth 2.0 / OIDC)** üzerinden yönetilir; `expense_db` veritabanında yerel `users`, `roles` veya `user_roles` tablosu tutulmaz.
+
+---
+
+## Öne Çıkan Mimari Yetenekler
+
+| Alan | Uygulanan Yaklaşım |
+| --- | --- |
+| **Mikroservis & Veri İzolasyonu** | 2 bağımsız .NET 10 API (`ExpenseService :5001`, `NotificationService :5002`) + **Database-per-Service** (`expense_db`, `notification_db`) |
+| **Multi-Tenancy (`BR-1`, `TR-2`)** | Fail-closed EF Core Global Query Filter (`TenantId ?? Guid.Empty`) + JWT `tenant_id` claim + Keycloak `{tenantCode}:{email}` tekilliği |
+| **Kimlik & Yetkilendirme (`TR-10`, `TB-2`)** | Keycloak 26 RS256 JWKS, standart OIDC `sub` & `realm_access.roles` (mükerrer claim yok), Swagger OAuth2 PKCE, Keycloak Admin REST API |
+| **Onay İş Akışı (`BR-4`)** | `<= 5.000 TRY` tek adım (`HR`), `> 5.000 TRY` sıralı iki adım (`HR -> Admin`), döviz çevrimi (`TRY`, `USD`, `EUR`), zorunlu red nedeni |
+| **Mesajlaşma & Dayanıklılık (`TR-7`, `TB-1`)** | Transactional Outbox Pattern + RabbitMQ Topic Exchange + 3 denemeli 2 sn TTL Retry + DLX/DLQ + Idempotent Consumer + Polly HTTP Enrichment |
+| **Hata & İzlenebilirlik (`TB-6`)** | Exception yerine **Result Pattern** (`RFC 7807 ProblemDetails`), uçtan uca `X-Correlation-Id`, Soft Delete + Audit Trail (`TR-3`) |
+| **Test Kapsamı (`TB-3`)** | **113 otomatik test** (`96` Unit + `17` `WebApplicationFactory<Program>` HTTP Integration) — dış bağımlılık olmadan izole çalışır |
 
 ---
 
 ## İçindekiler
 
-1. [Sistem Altyapısı ve Topolojisi](#1-sistem-altyapısı-ve-topolojisi)
-2. [Çalıştırma Kılavuzu](#2-çalıştırma-kılavuzu)
-3. [Seed Data — Test Kullanıcıları, Roller ve Örnek Veriler](#3-seed-data--test-kullanıcıları-roller-ve-örnek-veriler)
-4. [Gereksinim Karşılama Matrisi (BR / TR / TB)](#4-gereksinim-karşılama-matrisi-br--tr--tb)
-5. [Çözüm Yapısı ve Clean / Onion Architecture Katmanları](#5-çözüm-yapısı-ve-clean--onion-architecture-katmanları)
-6. [Mimari Desenler ve Tasarım Prensipleri](#6-mimari-desenler-ve-tasarım-prensipleri)
-   - [6.1 Domain-Driven Design (DDD)](#61-domain-driven-design-ddd)
-   - [6.2 CQRS ve MediatR Pipeline](#62-cqrs-ve-mediatr-pipeline)
-   - [6.3 Vertical Slice Architecture (VSA) ve Minimal API](#63-vertical-slice-architecture-vsa-ve-minimal-api)
-   - [6.4 Multi-Tenancy (Fail-Closed İzolasyon)](#64-multi-tenancy-fail-closed-izolasyon)
-   - [6.5 Soft Delete ve Audit Trail](#65-soft-delete-ve-audit-trail)
-   - [6.6 Repository ve Unit of Work Pattern](#66-repository-ve-unit-of-work-pattern)
-   - [6.7 Güvenlik, Kimlik Doğrulama ve Yetkilendirme](#67-güvenlik-kimlik-doğrulama-ve-yetkilendirme)
-   - [6.8 Correlation ID ve Merkezi Hata Yönetimi](#68-correlation-id-ve-merkezi-hata-yönetimi)
-   - [6.9 Sıralı Harcama Onay İş Akışı (State Machine)](#69-sıralı-harcama-onay-iş-akışı-state-machine)
-7. [RabbitMQ ve Transactional Outbox Pattern](#7-rabbitmq-ve-transactional-outbox-pattern)
-   - [7.1 Dual-Write Problemi ve Outbox Çözümü](#71-dual-write-problemi-ve-outbox-çözümü)
-   - [7.2 Adım Adım Olay Yaşam Döngüsü](#72-adım-adım-olay-yaşam-döngüsü)
-   - [7.3 RabbitMQ Topolojisi ve Mesajlaşma Ayarları](#73-rabbitmq-topolojisi-ve-mesajlaşma-ayarları)
-   - [7.4 Integration Event Kontratları](#74-integration-event-kontratları)
-   - [7.5 Idempotency ve Senkron HTTP Zenginleştirme (Polly)](#75-idempotency-ve-senkron-http-zenginleştirme-polly)
-8. [Veritabanı Şeması ve İndeks Tasarımı](#8-veritabanı-şeması-ve-indeks-tasarımı)
-9. [API Endpoint Referansı](#9-api-endpoint-referansı)
-   - [9.1 Ortak Kurallar, Header'lar ve Hata Formatı](#91-ortak-kurallar-headerlar-ve-hata-formatı)
-   - [9.2 Tüm Endpoint'lerin Özet Tablosu](#92-tüm-endpointlerin-özet-tablosu)
-   - [9.3 ExpenseService Endpoint'leri (`:5001`)](#93-expenseservice-endpointleri-5001)
-   - [9.4 NotificationService Endpoint'leri (`:5002`)](#94-notificationservice-endpointleri-5002)
-   - [9.5 Uçtan Uca Örnek API Akışı](#95-uçtan-uca-örnek-api-akışı)
+1. [Hızlı Başlangıç ve Çalıştırma](#1-hızlı-başlangıç-ve-çalıştırma)
+2. [Sistem Mimarisi ve Altyapı Topolojisi](#2-sistem-mimarisi-ve-altyapı-topolojisi)
+3. [Seed Data — Tenant'lar, Kullanıcılar ve Rol Matrisi](#3-seed-data--tenantlar-kullanıcılar-ve-rol-matrisi)
+4. [Clean / Onion Architecture ve Çözüm Yapısı](#4-clean--onion-architecture-ve-çözüm-yapısı)
+5. [Tasarım Desenleri ve İş Akışları](#5-tasarım-desenleri-ve-iş-akışları)
+   - [5.1 CQRS, MediatR Pipeline ve Result Pattern](#51-cqrs-mediatr-pipeline-ve-result-pattern)
+   - [5.2 Sıralı Harcama Onay İş Akışı (State Machine)](#52-sıralı-harcama-onay-iş-akışı-state-machine)
+   - [5.3 Multi-Tenancy, Soft Delete ve Güvenlik](#53-multi-tenancy-soft-delete-ve-güvenlik)
+6. [Transactional Outbox, RabbitMQ ve Retry / DLQ Topolojisi](#6-transactional-outbox-rabbitmq-ve-retry--dlq-topolojisi)
+   - [6.1 Uçtan Uca Olay Yaşam Döngüsü](#61-uçtan-uca-olay-yaşam-döngüsü)
+   - [6.2 RabbitMQ Exchange, 2 sn TTL Retry ve Dead-Letter Queue](#62-rabbitmq-exchange-2-sn-ttl-retry-ve-dead-letter-queue)
+   - [6.3 Event Kontratları, Idempotency ve Polly Zenginleştirme](#63-event-kontratları-idempotency-ve-polly-zenginleştirme)
+7. [Veritabanı Şeması (Database-per-Service)](#7-veritabanı-şeması-database-per-service)
+8. [API Endpoint Referansı](#8-api-endpoint-referansı)
+9. [Gereksinim Karşılama Matrisi (BR / TR / TB)](#9-gereksinim-karşılama-matrisi-br--tr--tb)
 10. [Teknoloji Yığını, Yapılandırma ve Test Mimarisi](#10-teknoloji-yığını-yapılandırma-ve-test-mimarisi)
 
 ---
 
-## 1. Sistem Altyapısı ve Topolojisi
+## 1. Hızlı Başlangıç ve Çalıştırma
 
-Sistem **Database-per-Service** ve **Event-Driven Microservices** yaklaşımıyla tasarlanmıştır. `ExpenseService` ve `NotificationService` bağımsız derlenen, kendi veritabanına sahip iki ayrı API'dir ve birbirlerinin veritabanına doğrudan erişmez.
-
-```mermaid
-flowchart TB
-    Client["İstemci / Swagger UI / Postman"]
-
-    subgraph DockerNetwork["Docker Compose Ağı"]
-        subgraph ExpenseMicroservice["izometri-expense-service (:5001 -> :8080)"]
-            ExpApi["ExpenseService.Api<br/>Auth, Users, Expenses, Internal API"]
-            OutboxWorker["OutboxProcessorService<br/>(BackgroundService, 2sn polling)"]
-        end
-
-        subgraph NotificationMicroservice["izometri-notification-service (:5002 -> :8080)"]
-            NotifApi["NotificationService.Api<br/>Notifications API"]
-            ConsumerWorker["ExpenseEventsConsumerService<br/>(BackgroundService, prefetch=10)"]
-            HttpClient["ExpenseApiClient<br/>(Polly Standard Resilience)"]
-        end
-
-        subgraph Postgres["izometri-postgres (PostgreSQL 16 Alpine :5432)"]
-            ExpDb[("expense_db<br/>tenants, roles, users,<br/>user_roles, expense_requests,<br/>outbox_messages")]
-            NotifDb[("notification_db<br/>notifications")]
-        end
-
-        Rabbit{{"izometri-rabbitmq<br/>(RabbitMQ 3.13 Management :5672 / :15672)<br/>Topic Exchange: izometri.expense.events<br/>Queue: notification.expense.events"}}
-    end
-
-    Client -->|"HTTP + JWT + X-Correlation-Id"| ExpApi
-    Client -->|"HTTP + JWT + X-Correlation-Id"| NotifApi
-
-    ExpApi -->|"EF Core + Global Filters<br/>+ Audit / SoftDelete / Outbox Interceptors"| ExpDb
-    OutboxWorker -->|"Pending Outbox Sorgusu"| ExpDb
-    OutboxWorker -->|"AMQP BasicPublish (Persistent)"| Rabbit
-
-    Rabbit -->|"BasicConsume (Manual Ack)"| ConsumerWorker
-    ConsumerWorker -->|"GET /api/internal/expenses/{id}<br/>X-Internal-Api-Key + X-Tenant-Id"| HttpClient
-    HttpClient -->|"Sync HTTP Enrichment"| ExpApi
-    ConsumerWorker -->|"Idempotent Insert"| NotifDb
-    NotifApi -->|"EF Core + Global Filters"| NotifDb
-```
-
-### Container ve Altyapı Bileşenleri (`docker-compose.yml`)
-
-| Container Adı | İmaj / Build | Host -> Container Port | Başlangıç Bağımlılığı & Healthcheck | Açıklama |
-| --- | --- | --- | --- | --- |
-| `izometri-postgres` | `postgres:16-alpine` | `5432 -> 5432` | `pg_isready -U postgres` (5sn aralık, 10 deneme) | `./docker/postgres-init/init-databases.sql` ile ilk açılışta `expense_db` ve `notification_db` veritabanlarını oluşturur. Veriler `postgres_data` volume'unda kalıcıdır. |
-| `izometri-rabbitmq` | `rabbitmq:3.13-management-alpine` | `5672 -> 5672` (AMQP)<br/>`15672 -> 15672` (UI) | `rabbitmq-diagnostics -q ping` (5sn aralık, 10 deneme) | Event broker ve RabbitMQ Management UI (`guest` / `guest`). |
-| `izometri-keycloak` | `quay.io/keycloak/keycloak:26.0` | `8090 -> 8080` (`KEYCLOAK_PORT`) | `/realms/izometri/.well-known/openid-configuration` | OAuth 2.0 / OIDC Identity Provider (`izometri` realm'ı, roller, protocol mapper'lar ve 9 seed kullanıcısı `docker/keycloak/izometri-realm.json` ile otomatik import edilir). Admin konsolu: `admin` / `admin`. |
-| `izometri-expense-service` | Multi-stage Dockerfile (`sdk:10.0` -> `aspnet:10.0`) | `5001 -> 8080` | `postgres` (healthy), `rabbitmq` (healthy), `keycloak` (healthy) | Keycloak OAuth2 login + Admin API kullanıcı/rol senkronizasyonu, harcama CRUD/onay iş akışı ve Outbox yayını. |
-| `izometri-notification-service` | Multi-stage Dockerfile (`sdk:10.0` -> `aspnet:10.0`) | `5002 -> 8080` | `postgres` (healthy), `rabbitmq` (healthy), `keycloak` (healthy), `expense-service` (started) | Keycloak RS256 JWT doğrulaması, RabbitMQ consumer, Polly HTTP detay zenginleştirme ve bildirim API'si. |
-
-- **Veritabanı Dayanıklılığı:** Her iki servisin `DbContext` tanımında `npgsql.EnableRetryOnFailure(3)` etkindir.
-- **Otomatik Migration & Seed:** Başlangıçta `ExpenseService` (`Database:AutoMigrateAndSeed=true`) migration + idempotent seed çalıştırır; `NotificationService` (`Database:AutoMigrate=true`) kendi migration'larını uygular.
-
----
-
-## 2. Çalıştırma Kılavuzu
-
-### 1. Docker Compose ile Çalıştırma (Önerilen)
+### Docker Compose ile Tüm Yığını Başlatma (Önerilen)
 
 ```bash
+# İlk kurulum (otomatik migration, seed ve Keycloak realm import dahil)
 docker compose up --build
+
+# Mevcut kurulumda git pull sonrası verileri koruyarak güncelleme
+docker compose up -d --build --force-recreate keycloak expense-service notification-service
+
+# Tamamen temiz başlangıç (tüm DB volume'larını sıfırlar)
+docker compose down -v && docker compose up --build
 ```
 
-Servis adresleri:
-- **Keycloak Admin Console:** `http://localhost:8090` (`admin` / `admin`, Realm: `izometri`)
-- **Expense Service Swagger UI (OAuth2 + Bearer):** `http://localhost:5001/swagger`
-- **Notification Service Swagger UI (OAuth2 + Bearer):** `http://localhost:5002/swagger`
-- **RabbitMQ Management UI:** `http://localhost:15674` (`guest` / `guest`)
-- **PostgreSQL:** `localhost:5435` (`postgres` / `postgres`, veritabanları: `expense_db`, `notification_db`)
+### Servis Erişim Adresleri
 
-### 2. Lokal .NET 10 SDK ile Derleme, Çalıştırma ve Test
+| Bileşen | Adres | Kimlik Bilgisi / Not |
+| --- | --- | --- |
+| **ExpenseService Swagger UI** | `http://localhost:5001/swagger` | Bearer JWT veya Keycloak OAuth2 PKCE |
+| **NotificationService Swagger UI** | `http://localhost:5002/swagger` | Bearer JWT veya Keycloak OAuth2 PKCE |
+| **Keycloak Admin Console** | `http://localhost:8090` | `admin` / `admin` — Realm: `izometri` |
+| **RabbitMQ Management UI** | `http://localhost:15674` | `guest` / `guest` |
+| **PostgreSQL 16** | `localhost:5435` | `postgres` / `postgres` (`expense_db`, `notification_db`) |
+
+### Lokal .NET 10 SDK ile Derleme ve Test
 
 ```bash
 dotnet build IzometriCase.sln
 dotnet test IzometriCase.sln
 ```
 
-PostgreSQL ve RabbitMQ yerelde çalışırken servisleri ayrı ayrı başlatmak için:
-
-```bash
-dotnet run --project src/Services/ExpenseService/ExpenseService.Api
-dotnet run --project src/Services/NotificationService/NotificationService.Api
-```
+> [!TIP]
+> Tüm unit ve HTTP integration testleri EF Core InMemory ve sahte dış bağımlılıklarla çalıştığı için Docker, PostgreSQL, RabbitMQ veya Keycloak ayakta olmadan `dotnet test IzometriCase.sln` komutuyla tek seferde çalıştırılabilir.
 
 ---
 
-## 3. Seed Data — Test Kullanıcıları, Roller ve Örnek Veriler
+## 2. Sistem Mimarisi ve Altyapı Topolojisi
 
-İlk açılışta `tenants` tablosu boşsa `ExpenseDbSeeder` aşağıdaki örnek verileri otomatik olarak yükler (seed harcamalarında canlı RabbitMQ olayı tetiklenmemesi için `ClearDomainEvents()` çağrılır).
-
-### Tenant'lar
-- **`ACME`** (`11111111-1111-1111-1111-111111111111`) — *Acme Teknoloji A.Ş.*
-- **`BETA`** (`22222222-2222-2222-2222-222222222222`) — *Beta Lojistik A.Ş.*
-
-### Test Kullanıcıları ve Roller
-
-Tüm test kullanıcılarının ortak şifresi: **`Password123!`**
-
-| Tenant Kodu | E-Posta | Roller | Açıklama |
-| --- | --- | --- | --- |
-| `ACME` | `admin@acme.com` | `Admin` | ACME tenant yöneticisi (kullanıcı yönetimi + >5.000 TL 2. onay) |
-| `ACME` | `hr@acme.com` | `HR` | ACME İK yetkilisi (<=5.000 TL tek onay, >5.000 TL 1. onay) |
-| `ACME` | `personel@acme.com` | `Personel` | ACME çalışanı (yalnızca kendi talepleri) |
-| `ACME` | `hr.admin@acme.com` | `HR`, `Admin` | Çoklu rol (`BR-2`) örnek kullanıcısı |
-| `ACME` | `ortak@izometri.com` | `Personel` | Tenant bazlı e-posta tekilliği testi (ACME) |
-| `BETA` | `admin@beta.com` | `Admin` | BETA tenant yöneticisi (ACME verilerini göremez) |
-| `BETA` | `hr@beta.com` | `HR` | BETA İK yetkilisi |
-| `BETA` | `personel@beta.com` | `Personel` | BETA çalışanı |
-| `BETA` | `ortak@izometri.com` | `Personel` | Tenant bazlı e-posta tekilliği testi (BETA — aynı e-posta!) |
-
-### Başlangıç Harcama Kayıtları
-- **ACME:** `2.500 TRY` (`Travel`, `PendingHr` — tek HR onayı), `8.500 TRY` (`Education`, `PendingHr` — HR + Admin sıralı onay), `1.200 TRY` (`Supplies`, `Draft`).
-- **BETA:** `200 EUR` = `7.600 TRY` (`Other`, `PendingHr` — multi-tenant izolasyon testi için).
-
----
-
-## 4. Gereksinim Karşılama Matrisi (BR / TR / TB)
-
-| Kod | Gereksinim | Uygulama Detayı |
-| --- | --- | --- |
-| **BR-1 / TR-2** | Multi-Tenant İzolasyon | `ITenantEntity` + `BaseDbContext` dinamik fail-closed Global Query Filter (`CurrentTenantId => tenantContext.TenantId ?? Guid.Empty`) + JWT `tenant_id` claim çözümlemesi + `(TenantId, Email)` partial unique index |
-| **BR-2 / TR-4** | Rol Tabanlı Yetkilendirme | Statik roller (`Admin`, `HR`, `Personel`), çoklu rol desteği (`UserRole`), JWT `ClaimTypes.Role` claim'leri ve Endpoint Authorization Policies (`AdminOnly`, `HrOrAdmin`, `AuthenticatedUser`) |
-| **BR-3** | Harcama Talebi | Kategori (`Travel`, `Supplies`, `Education`, `Other`), `Money(Amount, Currency)` VO (`TRY`, `USD`, `EUR`), `ExpenseDescription` (20–1000 karakter), `Draft -> Pending -> Approved / Rejected` |
-| **BR-4** | Sıralı Onay Süreci | `<= 5.000 TRY`: Yalnızca HR onayı. `> 5.000 TRY`: Önce HR (`PendingAdmin`), sonra Admin onayı. Red nedeni zorunlu (`RejectionReason`, 10–500 karakter) |
-| **BR-5 / TR-7** | Asenkron + Senkron İletişim | RabbitMQ Topic Exchange (`expense.created`, `expense.approved`, `expense.rejected`) + `NotificationService -> ExpenseService` senkron HTTP detay zenginleştirme (`GET /api/internal/expenses/{id}`, Polly Standard Resilience + fallback) |
-| **BR-6** | Sorgulama & Sayfalama | Personel yalnız kendi talepleri, HR/Admin tenant'taki tüm talepler; `status`, `category`, `fromDate`, `toDate` filtreleri ve `PagedResult<T>` |
-| **TR-1** | Mikroservis Mimarisi | 2 bağımsız API (`ExpenseService.Api` + `NotificationService.Api`) ve Database-per-Service (`expense_db` + `notification_db`) |
-| **TR-3** | Soft Delete | `ISoftDeletable` + `AuditAndSoftDeleteInterceptor` (fiziksel silmeyi otomatik Soft Delete'e çevirir, `IsDeleted`, `DeletedAt`, `DeletedBy`) + `!IsDeleted` Global Query Filter |
-| **TR-5** | Onion / Clean Architecture | `Domain -> Application -> Infrastructure -> Api` bağımlılık yönü + `BuildingBlocks` + Vertical Slice Architecture |
-| **TR-6** | Repository & Unit of Work | `IGenericRepository<T>`, özelleştirilmiş domain repository'leri ve `EfUnitOfWork<TDbContext>` |
-| **TR-8** | Validasyon | MediatR `ValidationBehavior` (FluentValidation DTO doğrulamaları) + Rich Domain / Value Object iş kuralı doğrulamaları |
-| **TR-9** | ORM & Database | EF Core 10 + Npgsql (PostgreSQL 16), Code-First Migrations, Global Query Filters (`TenantId` + `!IsDeleted`) |
-| **TR-10 / TB-2** | Authentication & OAuth 2.0 (Keycloak) | Keycloak 26 OAuth 2.0 / OIDC (`izometri` realm'ı, RS256 JWKS doğrulama, `tenant_id`, `tenant_code`, `user_id`, `roles` protocol mapper'ları), `POST /api/auth/login` Keycloak token proxy, Swagger OAuth2 PKCE + Keycloak Admin API kullanıcı/rol senkronizasyonu |
-| **TB-1** | Outbox Pattern | `OutboxDomainEventsInterceptor` (DB transaction içinde atomik `outbox_messages` kaydı) + `OutboxProcessorService` background worker |
-| **TB-3** | Unit Testing | `ExpenseService.UnitTests` & `NotificationService.UnitTests` (xUnit + Moq + FluentAssertions + EF InMemory) |
-| **TB-4** | Docker Support | `docker-compose.yml` (PostgreSQL + RabbitMQ + 2 API) + multi-stage Dockerfile'lar |
-| **TB-5** | API Documentation | JWT Bearer destekli Swagger/OpenAPI UI (her iki serviste `/swagger`) |
-| **TB-6** | Logging & Correlation ID | `CorrelationIdMiddleware` + `X-Correlation-Id` HTTP/RabbitMQ/Outbox uçtan uca taşıma + `LoggingBehavior` |
-
----
-
-## 5. Çözüm Yapısı ve Clean / Onion Architecture Katmanları
-
-Bağımlılıklar her zaman dış katmanlardan içe (`Domain`) doğru akar. Paylaşılan çapraz kesen (cross-cutting) yetenekler `BuildingBlocks` altında toplanmıştır.
+Platform **Event-Driven Microservices** ve **Database-per-Service** ilkeleriyle kurgulanmıştır. Servisler birbirinin veritabanına erişmez; asenkron olay akışı **Transactional Outbox + RabbitMQ**, detay zenginleştirme ise **Polly** korumalı iç HTTP API üzerinden yürütülür.
 
 ```mermaid
-flowchart BT
-    subgraph Shared["BuildingBlocks (Ortak Çekirdek)"]
-        BBD["BuildingBlocks.Domain<br/>Entity, AggregateRoot, ValueObject,<br/>DomainExceptions, IGenericRepository, IUnitOfWork"]
-        BBA["BuildingBlocks.Application<br/>Behaviors, ITenantContext, ICurrentUserService,<br/>IEndpoint, PagedResult, SecurityConstants"]
-        BBC["BuildingBlocks.Contracts<br/>Integration Events, InternalExpenseDetailDto,<br/>RabbitMqConstants"]
-        BBI["BuildingBlocks.Infrastructure<br/>BaseDbContext, Interceptors, Middlewares,<br/>RabbitMqConnectionProvider, JWT/Swagger"]
+flowchart TB
+    Client["Istemci / Swagger UI / Postman"]
+
+    subgraph Docker["Docker Compose Agi"]
+        KC["Keycloak 26 OIDC - :8090\nRealm: izometri - RS256 JWKS - Admin REST API"]
+
+        subgraph ExpSvc["izometri-expense-service - :5001"]
+            ExpApi["ExpenseService.Api\nAuth, Users, Expenses, Internal API"]
+            OutboxWorker["OutboxProcessorService\n2sn Polling - Batch 20"]
+        end
+
+        subgraph NotifSvc["izometri-notification-service - :5002"]
+            NotifApi["NotificationService.Api\nNotifications REST API"]
+            Consumer["ExpenseEventsConsumerService\nPrefetch 10 - Manual Ack"]
+            Polly["ExpenseApiClient\nPolly Retry + Circuit Breaker"]
+        end
+
+        subgraph PG["izometri-postgres - PostgreSQL 16 - :5435"]
+            ExpDb[("expense_db\ntenants | expense_requests | outbox_messages")]
+            NotifDb[("notification_db\nnotifications")]
+        end
+
+        subgraph RMQ["izometri-rabbitmq - :5674 / :15674"]
+            ExMain{{"Topic Exchange\nizometri.expense.events"}}
+            QMain["Queue\nnotification.expense.events"]
+            QRetry["Retry Queue - 2sn TTL\nnotification.expense.events.retry"]
+            QDlq["Dead-Letter Queue\nnotification.expense.events.dlq"]
+        end
     end
 
-    subgraph Svc["Her Mikroservis (ExpenseService / NotificationService)"]
-        Dom["*.Domain<br/>Aggregates, Entities, ValueObjects,<br/>Enums, Domain Events, Repo Interfaces"]
-        App["*.Application<br/>Vertical Slices (Commands, Queries,<br/>Validators, Handlers, Minimal API Endpoints)"]
-        Inf["*.Infrastructure<br/>DbContext, EF Configurations, Repositories,<br/>Migrations, RabbitMQ, Outbox, HTTP Clients"]
-        Api["*.Api<br/>Program.cs (Thin Host), appsettings, Dockerfile"]
+    Client -->|"HTTP + Bearer JWT + X-Correlation-Id"| ExpApi
+    Client -->|"HTTP + Bearer JWT + X-Correlation-Id"| NotifApi
+    Client -.->|"OAuth2 PKCE Login"| KC
+
+    ExpApi -->|"Token Grant & Admin API"| KC
+    NotifApi -.->|"JWKS Public Key Dogrulama"| KC
+
+    ExpApi -->|"EF Core + Global Filters + Outbox"| ExpDb
+    OutboxWorker -->|"Pending Outbox Okuma"| ExpDb
+    OutboxWorker -->|"AMQP Publish - Persistent"| ExMain
+
+    ExMain -->|"expense.*"| QMain
+    QMain -->|"BasicConsume"| Consumer
+    Consumer -.->|"1.-2. Hata -> 2sn Bekle"| QRetry
+    QRetry -.->|"TTL Dolunca Tekrar"| ExMain
+    QMain -.->|"3. Hata -> Nack requeue=false"| QDlq
+
+    Consumer -->|"Detay Zenginlestirme"| Polly
+    Polly -->|"GET /api/internal/expenses/id"| ExpApi
+    Consumer -->|"Idempotent Insert"| NotifDb
+    NotifApi -->|"EF Core + Global Filters"| NotifDb
+```
+
+### Container ve Altyapı Bileşenleri (`docker-compose.yml`)
+
+| Container | İmaj / Build | Portlar (Host -> Container) | Healthcheck & Başlangıç | Sorumluluk |
+| --- | --- | --- | --- | --- |
+| `izometri-postgres` | `postgres:16-alpine` | `5435 -> 5432` | `pg_isready -U postgres` | İlk açılışta `expense_db` ve `notification_db` oluşturur (`postgres_data` kalıcı volume). |
+| `izometri-rabbitmq` | `rabbitmq:3.13-management-alpine` | `5674 -> 5672` / `15674 -> 15672` | `rabbitmq-diagnostics -q ping` | Ana Topic Exchange, 2 sn TTL Retry kuyruğu, DLX/DLQ ve yönetim arayüzü. |
+| `izometri-keycloak` | `quay.io/keycloak/keycloak:26.0` | `8090 -> 8080` | `/.well-known/openid-configuration` | `izometri-realm.json` ile otomatik import: 3 rol, 2 client, 9 kullanıcı, RS256 JWKS. |
+| `izometri-expense-service` | Multi-stage `.NET 10` | `5001 -> 8080` | `postgres`, `rabbitmq`, `keycloak` | Harcama yaşam döngüsü, onay/red, Outbox worker ve Keycloak login/Admin API proxy. |
+| `izometri-notification-service` | Multi-stage `.NET 10` | `5002 -> 8080` | `postgres`, `rabbitmq`, `keycloak`, `expense-service` | RabbitMQ tüketimi, Polly HTTP detay zenginleştirme ve bildirim API'si. |
+
+---
+
+## 3. Seed Data — Tenant'lar, Kullanıcılar ve Rol Matrisi
+
+İlk açılışta `Keycloak` (`--import-realm`) tüm kullanıcıları ve rolleri; `ExpenseDbSeeder` ise `tenants` ve örnek `expense_requests` kayıtlarını idempotent olarak oluşturur.
+
+### Tenant'lar
+
+| Tenant Kodu | Tenant ID (`tenant_id`) | Şirket Adı | Başlangıç Harcama Kayıtları |
+| --- | --- | --- | --- |
+| **`ACME`** | `11111111-1111-1111-1111-111111111111` | Acme Teknoloji A.Ş. | `2.500 TRY` (`PendingHr`), `8.500 TRY` (`PendingHr`), `1.200 TRY` (`Draft`) |
+| **`BETA`** | `22222222-2222-2222-2222-222222222222` | Beta Lojistik A.Ş. | `200 EUR` = `7.600 TRY` (`PendingHr` — izolasyon testi) |
+
+### Hazır Test Kullanıcıları (Ortak Şifre: `Password123!`)
+
+| Tenant | E-Posta | Keycloak `sub` (UserId) | Roller | Kullanım Senaryosu |
+| --- | --- | --- | --- | --- |
+| `ACME` | `admin@acme.com` | `33333333-3333-3333-3333-333333333301` | `Admin` | Kullanıcı/rol yönetimi, tüm ACME harcamaları, `>5.000 TRY` 2. onay |
+| `ACME` | `hr@acme.com` | `33333333-3333-3333-3333-333333333302` | `HR` | Tüm ACME harcamalarını görme, `<=5.000 TRY` tek onay, `>5.000 TRY` 1. onay |
+| `ACME` | `personel@acme.com` | `33333333-3333-3333-3333-333333333303` | `Personel` | Yalnız kendi harcamalarını oluşturma ve görüntüleme |
+| `ACME` | `hr.admin@acme.com` | `33333333-3333-3333-3333-333333333304` | `HR`, `Admin` | Çoklu rol (`BR-2`) ile iki aşamalı onayı sırayla tamamlama |
+| `ACME` | `ortak@izometri.com` | `33333333-3333-3333-3333-333333333305` | `Personel` | Tenant bazlı e-posta tekilliği testi (`ACME`) |
+| `BETA` | `admin@beta.com` | `44444444-4444-4444-4444-444444444401` | `Admin` | Cross-tenant izolasyon testi (ACME verilerini göremez) |
+| `BETA` | `hr@beta.com` | `44444444-4444-4444-4444-444444444402` | `HR` | BETA İK onay yetkilisi |
+| `BETA` | `personel@beta.com` | `44444444-4444-4444-4444-444444444403` | `Personel` | BETA çalışanı |
+| `BETA` | `ortak@izometri.com` | `44444444-4444-4444-4444-444444444404` | `Personel` | Aynı e-posta adresinin farklı tenant'ta kullanımı (`BETA`) |
+
+### Rol Bazlı Yetki Matrisi (`BR-2`, `BR-3`, `BR-4`, `BR-6`)
+
+| İşlem | `Admin` | `HR` | `Personel` | Politika / Kural |
+| --- | :---: | :---: | :---: | --- |
+| Kullanıcı & Rol Yönetimi (`/api/users`) | Evet | Hayır | Hayır | `AdminOnly` (Keycloak Admin API) |
+| Harcama Oluşturma / Taslak Düzenleme / Gönderme | Evet | **Hayır (403)** | Evet | `PersonelOrAdmin` (düzenleme/gönderme yalnız sahibi) |
+| Harcama Listeleme & Detay (`GET /api/expenses`) | Tüm Tenant | Tüm Tenant | Yalnız Kendi | `AuthenticatedUser` + Handler kapsam filtresi |
+| Onaylama / Reddetme — `PendingHr` Aşaması | Hayır (403) | **Evet** | Hayır (403) | `HrOrAdmin` + Domain aşama kuralı |
+| Onaylama / Reddetme — `PendingAdmin` (`>5.000 TRY`) | **Evet** | Hayır (403) | Hayır (403) | `HrOrAdmin` + Domain aşama kuralı |
+| Harcama Silme (`DELETE /api/expenses/{id}`) | Her Kayıt | Hayır (403) | Kendi `Draft` | `PersonelOrAdmin` + Soft Delete |
+| Bildirimleri Görme / Okuma / Silme | Tüm Tenant | `HR` Bildirimleri | Kendi Bildirimleri | `EnsureCanAccess` (başka personele `403`) |
+
+---
+
+## 4. Clean / Onion Architecture ve Çözüm Yapısı
+
+Bağımlılık yönü her zaman dış katmandan iç katmana (`Domain`) doğrudur. `Domain` katmanı EF Core, ASP.NET Core veya RabbitMQ'ya bağımlı değildir.
+
+```mermaid
+flowchart TB
+    subgraph Service["Mikroservis Katmanlari - ExpenseService & NotificationService"]
+        Api["*.Api - Thin Host\nProgram.cs | appsettings | Dockerfile"]
+        Inf["*.Infrastructure\nDbContext | EF Config | Repositories | Migrations\nOutbox | RabbitMQ | Keycloak | Polly HTTP"]
+        App["*.Application\nVertical Slices | MediatR Handlers\nFluentValidation | Minimal API Endpoints"]
+        Dom["*.Domain\nAggregates | ValueObjects | Enums\nDomain Events | Repository Contracts"]
     end
 
-    BBA --> BBD
-    BBI --> BBA
-    BBI --> BBC
+    subgraph Blocks["BuildingBlocks - Paylasilan Cekirdek"]
+        BBI["BuildingBlocks.Infrastructure\nBaseDbContext | Interceptors | Middlewares\nRabbitMQ Provider | Keycloak OIDC & Swagger"]
+        BBA["BuildingBlocks.Application\nLogging & Validation Behaviors | ResultExtensions\nIEndpoint | PagedResult | SecurityConstants"]
+        BBC["BuildingBlocks.Contracts\nIntegration Events | InternalExpenseDetailDto\nRabbitMqConstants"]
+        BBD["BuildingBlocks.Domain\nEntity | AggregateRoot | ValueObject\nResult / Error | IGenericRepository | IUnitOfWork"]
+    end
 
-    Dom --> BBD
+    Api --> Inf
+    Api --> App
+    Inf --> App
+    Inf --> BBI
     App --> Dom
     App --> BBA
     App --> BBC
-    Inf --> App
-    Inf --> BBI
-    Api --> Inf
-    Api --> App
+    Dom --> BBD
+    BBI --> BBA
+    BBI --> BBC
+    BBA --> BBD
 ```
 
 ### Dizin Haritası
 
 ```text
-src/
-├── BuildingBlocks/
-│   ├── BuildingBlocks.Domain/          # Entity, TenantEntity, AggregateRoot, GlobalAggregateRoot, ValueObject, Exceptions, IGenericRepository, IUnitOfWork
-│   ├── BuildingBlocks.Application/     # LoggingBehavior, ValidationBehavior, ITenantContext, ICurrentUserService, IEndpoint, PagedResult, SecurityConstants
-│   ├── BuildingBlocks.Contracts/       # ExpenseCreated/Approved/RejectedIntegrationEvent, InternalExpenseDetailDto, RabbitMqConstants
-│   └── BuildingBlocks.Infrastructure/  # BaseDbContext (Global Filters), AuditAndSoftDeleteInterceptor, OutboxMessage, CorrelationId & GlobalException Middleware, JWT & Swagger
-└── Services/
-    ├── ExpenseService/
-    │   ├── ExpenseService.Domain/         # Tenant, Role, User, UserRole, ExpenseRequest, Money, EmailAddress, ExpenseDescription, RejectionReason, DomainEvents
-    │   ├── ExpenseService.Application/    # Features/{Auth, Users, Expenses}/* Vertical Slices
-    │   ├── ExpenseService.Infrastructure/ # ExpenseDbContext, EntityConfigurations, Repositories, OutboxDomainEventsInterceptor, RabbitMqOutboxPublisher, Seed, Pbkdf2/Jwt/Currency
-    │   └── ExpenseService.Api/            # Program.cs, appsettings.json, Dockerfile
-    └── NotificationService/
-        ├── NotificationService.Domain/         # Notification Aggregate, NotificationType/Channel/Status, INotificationRepository
-        ├── NotificationService.Application/    # Features/Events/ProcessExpenseEvents, Features/Notifications/ManageNotifications
-        ├── NotificationService.Infrastructure/ # NotificationDbContext, NotificationRepository, ExpenseEventsConsumerService, ExpenseApiClient (Polly), MockNotificationSender
-        └── NotificationService.Api/            # Program.cs, appsettings.json, Dockerfile
-tests/
-├── ExpenseService.UnitTests/           # Domain, CQRS Handlers, Multi-Tenancy, Soft Delete, Outbox testleri
-└── NotificationService.UnitTests/      # Event Processing, Idempotency, Enrichment/Fallback, Isolation, Soft Delete testleri
+ExpenseMicroserviceSolution/
+├── docker/
+│   ├── keycloak/izometri-realm.json          # Keycloak 26 realm, roller, client'lar ve 9 seed kullanıcı
+│   └── postgres-init/init-databases.sql      # expense_db ve notification_db başlangıç scripti
+├── src/
+│   ├── BuildingBlocks/
+│   │   ├── BuildingBlocks.Domain/            # Entity, AggregateRoot, ValueObject, Result/Error, IGenericRepository, IUnitOfWork
+│   │   ├── BuildingBlocks.Application/       # LoggingBehavior, ValidationBehavior, ToHttpResult, IEndpoint, PagedResult, Policies
+│   │   ├── BuildingBlocks.Contracts/         # ExpenseCreated/Approved/RejectedIntegrationEvent, InternalExpenseDetailDto, Constants
+│   │   └── BuildingBlocks.Infrastructure/    # BaseDbContext (Global Filters), Interceptors, Middlewares, RabbitMQ, Keycloak OIDC
+│   └── Services/
+│       ├── ExpenseService/
+│       │   ├── ExpenseService.Domain/        # Tenant, ExpenseRequest, Money, EmailAddress, ExpenseDescription, RejectionReason, Events
+│       │   ├── ExpenseService.Application/   # Features/{Auth, Users, Expenses}/* (Vertical Slices)
+│       │   ├── ExpenseService.Infrastructure/# ExpenseDbContext, Migrations, Repositories, Outbox, KeycloakIdentityProviderService, Seed
+│       │   └── ExpenseService.Api/           # Thin Host Program.cs, Swagger OAuth2/Bearer, Dockerfile
+│       └── NotificationService/
+│           ├── NotificationService.Domain/         # Notification Aggregate, Enums, INotificationRepository
+│           ├── NotificationService.Application/    # Features/Events/ProcessExpenseEvents, Features/Notifications/ManageNotifications
+│           ├── NotificationService.Infrastructure/ # NotificationDbContext, Migrations, RabbitMQ Consumer + Retry/DLQ, ExpenseApiClient
+│           └── NotificationService.Api/            # Thin Host Program.cs, Swagger OAuth2/Bearer, Dockerfile
+└── tests/
+    ├── ExpenseService.UnitTests/             # 78 birim testi (Domain, Result, Handlers, Multi-Tenancy, Soft Delete, Outbox, OIDC)
+    ├── NotificationService.UnitTests/        # 18 birim testi (Event Handlers, Idempotency, Fallback, Retry/DLQ, Isolation)
+    ├── ExpenseService.IntegrationTests/      # 13 HTTP entegrasyon testi (WebApplicationFactory<Program>)
+    └── NotificationService.IntegrationTests/ # 4 HTTP entegrasyon testi (WebApplicationFactory<Program>)
 ```
 
 ---
 
-## 6. Mimari Desenler ve Tasarım Prensipleri
+## 5. Tasarım Desenleri ve İş Akışları
 
-- **Domain-Driven Design (DDD), CQRS, VSA ve Result Pattern:** Tüm CQRS handler'ları (`IRequest<Result<T>>` / `IRequest<Result>`) ve domain durum geçiş metotları (`UpdateDraft`, `Submit`, `Approve`, `Reject`, `EnsureCanSoftDelete`, `ReplaceRoles`, `MarkAsRead`) exception fırlatmak yerine `BuildingBlocks.Domain.Results.Result` / `Error` döner. `ValidationBehavior` doğrulama hatalarını doğrudan `Error.Validation` sonucuna çevirir; Minimal API uç noktaları `result.ToHttpResult(httpContext, ...)` ile RFC 7807 `ProblemDetails` (`correlationId`, `errorCode`, `errors`) üretir.
-- **Bozuk JSON Koruması:** `GlobalExceptionMiddleware`, beklenmeyen hatalar için güvenlik ağı görevi görür ve bozuk JSON (`BadHttpRequestException` / `JsonException`) gövdelerini `400 Bad Request` olarak döner.
+### 5.1 CQRS, MediatR Pipeline ve Result Pattern
 
-### 6.1 Domain-Driven Design (DDD)
-
-- **Rich Domain Model & Encapsulation:** Tüm entity property'leri `private set` / `protected set` olarak korunur. Nesne üretimi `static Create(...)` factory metotlarıyla, durum geçişleri ise yalnızca iş kuralı içeren domain metotlarıyla (`UpdateDraft`, `Submit`, `Approve`, `Reject`, `ReplaceRoles`, `MarkAsRead`, `MarkSent`, `MarkFailed`) yapılır.
-- **Aggregate Kökleri:**
-  - `AggregateRoot` (`TenantEntity` + `IHasDomainEvents`): Tenant kapsamlı aggregate'ler (`User`, `ExpenseRequest`, `Notification`).
-  - `GlobalAggregateRoot` (`Entity` + `IHasDomainEvents`): Sistem/global seviye aggregate'ler (`Tenant`, `Role`).
-- **Value Object'ler (`ValueObject` taban sınıfı, yapısal eşitlik):**
-  - `Money(Amount, Currency)`: Tutar `> 0`, 2 ondalığa (`MidpointRounding.AwayFromZero`) yuvarlanır; `TRY`, `USD`, `EUR` destekler. EF Core'da `OwnsOne` ile `Amount` ve `Currency` kolonlarına eşlenir.
-  - `EmailAddress(Value)`: Trim + lowercase normalizasyonu ve `[GeneratedRegex]` ile format kontrolü yapar.
-  - `ExpenseDescription(Value)`: `20`–`1000` karakter kuralını domain seviyesinde zorlar.
-  - `RejectionReason(Value)`: `10`–`500` karakter kuralını domain seviyesinde zorlar.
-- **Domain Events:** `ExpenseRequest` üzerinde `Submit`, `Approve` (nihai onay) ve `Reject` işlemleri ilgili domain event'i (`ExpenseCreatedDomainEvent`, `ExpenseApprovedDomainEvent`, `ExpenseRejectedDomainEvent`) belleğe kaydeder; persistence aşamasında Outbox kaydına dönüşür.
-
-### 6.2 CQRS ve MediatR Pipeline
-
-Tüm uygulama işlemleri `IRequest<TResponse>` üzerinden **Command** (yazma) veya **Query** (okuma) olarak ayrılır. Her istek sırasıyla şu pipeline'dan geçer:
+Her özellik `Features/<Modül>/<Özellik>/` altında tek bir **Vertical Slice** olarak düzenlenir (`Command/Query` + `Validator` + `Handler` + `IEndpoint`). Beklenen iş/validasyon hataları için exception fırlatılmaz; tüm handler'lar `Result` / `Result<T>` döner ve `result.ToHttpResult(httpContext, ...)` ile standart **RFC 7807 `ProblemDetails`** yanıtına çevrilir.
 
 ```mermaid
 flowchart LR
-    EP["Minimal API Endpoint"] --> LB["1. LoggingBehavior<br/>RequestName, CorrelationId,<br/>TenantId, UserId, ElapsedMs"]
-    LB --> VB["2. ValidationBehavior<br/>FluentValidation (Task.WhenAll)<br/>Hata varsa ValidationException (400)"]
-    VB --> HD["3. Command / Query Handler<br/>Domain + Repository + UnitOfWork"]
-    HD --> RES["Response DTO / PagedResult"]
+    Req["HTTP Istegi"] --> Corr["CorrelationIdMiddleware\nX-Correlation-Id"]
+    Corr --> Ex["GlobalExceptionMiddleware\nBozuk JSON -> 400 | 500 Agi"]
+    Ex --> Auth["Keycloak RS256 AuthN\n+ Policy AuthZ"]
+    Auth --> Ep["Minimal API Endpoint"]
+    Ep --> Log["1. LoggingBehavior\nSure, TenantId, UserId"]
+    Log --> Val["2. ValidationBehavior\nFluentValidation"]
+    Val -->|"Gecersiz"| Err400["Result.Failure\nError.Validation -> 400"]
+    Val -->|"Gecerli"| Hnd["3. Command / Query Handler\nDomain + Repo + UoW"]
+    Hnd --> Map["result.ToHttpResult\n200/201/204 veya ProblemDetails"]
 ```
 
-### 6.3 Vertical Slice Architecture (VSA) ve Minimal API
+| `ErrorType` / Durum | HTTP Kodu | `ProblemDetails.title` | Kullanım Örneği |
+| --- | :---: | --- | --- |
+| `ErrorType.Validation` | `400` | `Validation Error` | FluentValidation alan bazlı `errors` sözlüğü |
+| `ErrorType.Failure` | `400` | `Domain Rule Violation` | Geçersiz durum geçişi, kendi hesabını silme |
+| `BadHttpRequestException` / `JsonException` | `400` | `Bad Request` | Bozuk JSON gövdesi (`ThrowOnBadRequest = true`) |
+| `ErrorType.Unauthorized` | `401` | `Unauthorized` | Eksik/geçersiz JWT veya hatalı login bilgisi |
+| `ErrorType.Forbidden` | `403` | `Forbidden` | Rol veya sahiplik yetkisi yetersiz |
+| `ErrorType.NotFound` | `404` | `Not Found` | Kayıt yok, soft-deleted veya farklı tenant'ta |
+| `ErrorType.Conflict` | `409` | `Conflict` | Aynı tenant içinde çakışan e-posta |
 
-Her iş özelliği `Features/<Modül>/<Özellik>/` altında tek bir dikey dilimde toplanır (`Command/Query` + `Validator` + `Handler` + `IEndpoint`).
-- `AddEndpointsFromAssembly(assembly)` tüm `IEndpoint` implementasyonlarını reflection ile DI konteynerine kaydeder.
-- `app.MapEndpoints()` tüm Minimal API route'larını otomatik haritalar; böylece `Program.cs` ince bir host (Thin Host) olarak kalır.
+---
 
-### 6.4 Multi-Tenancy (Fail-Closed İzolasyon)
+### 5.2 Sıralı Harcama Onay İş Akışı (State Machine)
 
-Sistem paylaşımlı şema + `TenantId` ayrımı stratejisini **fail-closed** güvenlik modeliyle uygular:
-
-1. **`TenantContext`:** Öncelikli olarak açık override (`SetTenant(guid)`) varsa onu kullanır (Login, Internal API, RabbitMQ Consumer gibi JWT'siz akışlarda); aksi halde HTTP isteğindeki JWT'nin `tenant_id` claim'inden tenant bilgisini çözer.
-2. **`BaseDbContext` Dinamik Global Query Filter:** `OnModelCreating` içinde `ITenantEntity` uygulayan tüm entity'ler için otomatik olarak `e.TenantId == this.CurrentTenantId` filtresi üretilir. `CurrentTenantId => tenantContext.TenantId ?? Guid.Empty;` olduğundan tenant bağlamı bulunmayan hiçbir sorgu başka tenant verisi döndüremez.
-3. **Tenant Bazlı Tekillik:** `users` tablosunda `(TenantId, Email)` üzerinde partial unique index (`WHERE "IsDeleted" = false`) bulunur; aynı e-posta farklı tenant'larda bağımsız olarak yer alabilir.
-
-### 6.5 Soft Delete ve Audit Trail
-
-- Tüm entity'ler `Entity` taban sınıfı üzerinden `IAuditableEntity` (`CreatedAt`, `CreatedBy`, `UpdatedAt`, `UpdatedBy`) ve `ISoftDeletable` (`IsDeleted`, `DeletedAt`, `DeletedBy`) alanlarını taşır.
-- `AuditAndSoftDeleteInterceptor` (`SaveChangesInterceptor`):
-  - `Added` -> `CreatedAt` (UTC) ve `CreatedBy` otomatik set edilir.
-  - `Modified` -> `UpdatedAt` (UTC) ve `UpdatedBy` otomatik set edilir.
-  - `Deleted` (`ISoftDeletable` ise) -> `EntityState.Modified` durumuna çevrilir ve `SoftDelete(userId, now)` çağrılır; **fiziksel silme hiçbir koşulda gerçekleşmez**.
-- `BaseDbContext`, tüm `ISoftDeletable` entity'lere global `!e.IsDeleted` filtresi ekler.
-
-### 6.6 Repository ve Unit of Work Pattern
-
-- `IGenericRepository<TEntity>` (`GenericRepository<TEntity, TDbContext>`) ortak CRUD, sorgu ve soft-delete metotlarını sağlar.
-- Özelleştirilmiş domain repository'leri (`ITenantRepository`, `IRoleRepository`, `IUserRepository`, `IExpenseRepository`, `INotificationRepository`) domain sorgularını kapsüller.
-- `IUnitOfWork` (`EfUnitOfWork<TDbContext>`) atomik `SaveChangesAsync` ve açık transaction (`BeginTransactionAsync`, `CommitTransactionAsync`, `RollbackTransactionAsync`) desteği sunar.
-
-### 6.7 Güvenlik, Kimlik Doğrulama ve Yetkilendirme
-
-- **Şifre Hashleme (`Pbkdf2PasswordHasher`):** `PBKDF2-HMAC-SHA256`, `100.000` iterasyon, `16 byte` salt, `32 byte` hash (`{iterations}.{salt}.{hash}`); doğrulamada `CryptographicOperations.FixedTimeEquals`.
-- **JWT (`JwtTokenGenerator`):** `HMAC-SHA256`, varsayılan `120 dk` süre, `30 sn` `ClockSkew`. Claim'ler: `sub`, `jti`, `user_id`, `tenant_id`, `tenant_code`, `ClaimTypes.Name`, `ClaimTypes.Email` ve her aktif rol için `ClaimTypes.Role`.
-- **Yetki Politikaları:** `AuthenticatedUser`, `HrOrAdmin` (`HR` veya `Admin`), `AdminOnly` (`Admin`).
-- **İç Servis Güvenliği:** `/api/internal/expenses/{id}` endpoint'i `X-Internal-Api-Key` ve `X-Tenant-Id` header kontrolü ile korunur.
-
-### 6.8 Correlation ID ve Merkezi Hata Yönetimi
-
-HTTP middleware sırası: `CorrelationIdMiddleware` -> `GlobalExceptionMiddleware` -> `Swagger` -> `Authentication` -> `Authorization` -> `Minimal API Endpoints`.
-
-- **`CorrelationIdMiddleware`:** Gelen `X-Correlation-Id` header'ını alır (yoksa yeni 32 karakter GUID üretir), `ICorrelationContext`'e yazar, response header'a ekler ve `ILogger.BeginScope` ile loglara bağlar.
-- **`GlobalExceptionMiddleware`:** İstisnaları **RFC 7807 `ProblemDetails`** (`application/problem+json`) formatında ve `correlationId` alanıyla döner:
-
-| Exception Türü | HTTP Durum Kodu | `title` | Not |
-| --- | --- | --- | --- |
-| `FluentValidation.ValidationException` | `400 Bad Request` | `Validation Error` | Alan bazlı `errors` sözlüğü içerir |
-| `DomainException` | `400 Bad Request` | `Domain Rule Violation` | İş kuralı ihlali |
-| `UnauthorizedException` | `401 Unauthorized` | `Unauthorized` | Kimlik doğrulama hatası |
-| `ForbiddenException` | `403 Forbidden` | `Forbidden` | Rol / sahiplik yetkisi yetersiz |
-| `NotFoundException` | `404 Not Found` | `Not Found` | Kayıt yok veya başka tenant'ta |
-| `ConflictException` | `409 Conflict` | `Conflict` | Çakışan kayıt (örn. tenant içi mükerrer e-posta) |
-| Diğer yakalanmayan istisnalar | `500 Internal Server Error` | `Internal Server Error` | Hata detayları loga yazılır |
-
-### 6.9 Sıralı Harcama Onay İş Akışı (State Machine)
-
-`ConfigurableCurrencyConverter`, harcamayı `AmountInTry` değerine çevirir (`USD=35.0`, `EUR=38.0`). Çift onay eşiği **`5.000 TRY`** (`ExpenseRequest.DualApprovalThresholdTry`) olarak belirlenmiştir.
+`ConfigurableCurrencyConverter`, harcamayı `AmountInTry` tutarına çevirir (`USD = 35.0`, `EUR = 38.0`). Çift onay eşiği **`5.000 TRY`** (`ExpenseRequest.DualApprovalThresholdTry`) olarak domain katmanında zorunlu kılınır.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Draft : POST /api/expenses (saveAsDraft=true)
-    [*] --> PendingHr : POST /api/expenses (saveAsDraft=false)<br/>[Event: expense.created -> HR]
-
-    Draft --> Draft : PUT /api/expenses/{id} (Sadece sahibi)
-    Draft --> PendingHr : POST /api/expenses/{id}/submit<br/>[Event: expense.created -> HR]
-
     state Pending {
-        PendingHr : Status=Pending, ApprovalStage=PendingHr
-        PendingAdmin : Status=Pending, ApprovalStage=PendingAdmin
-        PendingHr --> PendingAdmin : HR Onayı (AmountInTry > 5.000 TRY)
+        PendingHr : Status = Pending / Stage = PendingHr
+        PendingAdmin : Status = Pending / Stage = PendingAdmin
+        PendingHr --> PendingAdmin : HR Onayi (AmountInTry > 5.000 TRY)
     }
 
-    PendingHr --> Approved : HR Onayı (AmountInTry <= 5.000 TRY)<br/>[Event: expense.approved -> Personel]
-    PendingAdmin --> Approved : Admin Onayı<br/>[Event: expense.approved -> Personel]
+    [*] --> Draft : POST /api/expenses (saveAsDraft = true)
+    [*] --> PendingHr : POST /api/expenses (saveAsDraft = false) [expense.created]
 
-    PendingHr --> Rejected : HR Reddi (min. 10 karakter neden)<br/>[Event: expense.rejected -> Personel]
-    PendingAdmin --> Rejected : Admin Reddi (min. 10 karakter neden)<br/>[Event: expense.rejected -> Personel]
+    Draft --> Draft : PUT /api/expenses/id (Yalniz sahibi)
+    Draft --> PendingHr : POST /api/expenses/id/submit [expense.created]
+
+    PendingHr --> Approved : HR Onayi (AmountInTry <= 5.000 TRY) [expense.approved]
+    PendingAdmin --> Approved : Admin Onayi [expense.approved]
+
+    PendingHr --> Rejected : HR Reddi (min 10 karakter) [expense.rejected]
+    PendingAdmin --> Rejected : Admin Reddi (min 10 karakter) [expense.rejected]
 
     Approved --> [*]
     Rejected --> [*]
@@ -355,415 +322,344 @@ stateDiagram-v2
 
 ---
 
-## 7. RabbitMQ ve Transactional Outbox Pattern
+### 5.3 Multi-Tenancy, Soft Delete ve Güvenlik
 
-### 7.1 Dual-Write Problemi ve Outbox Çözümü
+- **Fail-Closed Multi-Tenancy (`BaseDbContext`):** `ITenantEntity` uygulayan tüm entity'ler (`ExpenseRequest`, `Notification`) otomatik olarak `e.TenantId == CurrentTenantId` filtresine tabidir. `CurrentTenantId => tenantContext.TenantId ?? Guid.Empty` olduğundan tenant bağlamı eksikse hiçbir kayıt dönmez.
+- **Soft Delete & Audit Trail (`AuditAndSoftDeleteInterceptor`):** Tüm entity'ler `ISoftDeletable` + `IAuditableEntity` uygular. Yanlışlıkla `Remove()` çağrılsa bile interceptor bunu `IsDeleted = true`, `DeletedAt`, `DeletedBy` alanlarıyla soft delete'e dönüştürür; `!e.IsDeleted` global filtresi silinmiş kayıtları gizler. Kullanıcı silme (`DELETE /api/users/{id}`) ise Keycloak'ta `enabled = false` + `deleted_at`/`deleted_by` attribute'u ile pasife alır.
+- **Temiz OIDC JWT & Keycloak Kimlik Yönetimi:**
+  - `ValidIssuers` hem container içi (`http://keycloak:8080/realms/izometri`) hem tarayıcı (`http://localhost:8090/realms/izometri`) issuer'larını kabul eder.
+  - Token'da mükerrer `user_id` veya kök `roles` claim'i üretilmez; kullanıcı kimliği standart **`sub`**, roller ise standart **`realm_access.roles`** alanından yalnızca statik uygulama rolleri (`Admin`, `HR`, `Personel`) filtrelenerek `ClaimTypes.Role` olarak map edilir.
+  - Tenant bazlı e-posta tekilliği Keycloak'ta `duplicateEmailsAllowed: true` ve `{tenantCode}:{email}` kullanıcı adı formatı (örn. `acme:ortak@izometri.com`, `beta:ortak@izometri.com`) ile sağlanır.
 
-Veritabanına yazma ve RabbitMQ'ya mesaj basma işlemlerini ayrı adımlarda yapmak **Dual-Write** tutarsızlığına yol açar (DB commit olup broker'a erişilemezse event kaybolur; mesaj gidip DB rollback olursa hayalet event oluşur).
+---
 
-Bu projede **Transactional Outbox Pattern** ile domain değişikliği ve ilgili integration event **aynı ACID PostgreSQL transaction'ı** içinde atomik olarak kaydedilir; mesajın RabbitMQ'ya teslimi ise arka plan işçisi (`OutboxProcessorService`) tarafından güvenilir biçimde yürütülür.
+## 6. Transactional Outbox, RabbitMQ ve Retry / DLQ Topolojisi
 
-### 7.2 Adım Adım Olay Yaşam Döngüsü
+Veritabanı kaydı ve RabbitMQ mesaj yayını ayrı adımlarda yapıldığında oluşan **Dual-Write** riskini önlemek için domain event'ler (`ExpenseCreated`, `ExpenseApproved`, `ExpenseRejected`) `OutboxDomainEventsInterceptor` tarafından **aynı PostgreSQL ACID transaction'ı içinde** `outbox_messages` tablosuna yazılır.
+
+### 6.1 Uçtan Uca Olay Yaşam Döngüsü
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Client as İstemci
+    participant Client as Istemci
     participant ExpApi as ExpenseService API
-    participant Domain as ExpenseRequest Aggregate
-    participant Interceptor as OutboxDomainEventsInterceptor
-    participant ExpDb as PostgreSQL (expense_db)
-    participant Worker as OutboxProcessorService (2sn)
-    participant RMQ as RabbitMQ (izometri.expense.events)
-    participant Consumer as ExpenseEventsConsumerService
-    participant Polly as ExpenseApiClient (Polly)
-    participant NotifDb as PostgreSQL (notification_db)
+    participant OutboxInt as OutboxInterceptor
+    participant ExpDb as PostgreSQL - expense_db
+    participant Worker as OutboxProcessorService
+    participant RMQ as RabbitMQ - Topic + Retry + DLQ
+    participant Consumer as ExpenseEventsConsumer
+    participant Polly as ExpenseApiClient - Polly
+    participant NotifDb as PostgreSQL - notification_db
 
     Client->>ExpApi: POST /api/expenses (veya submit / approve / reject)
-    ExpApi->>Domain: Submit() / Approve() / Reject()
-    Domain-->>Domain: RaiseDomainEvent(...)
     ExpApi->>ExpDb: unitOfWork.SaveChangesAsync()
-    Note over Interceptor,ExpDb: Aynı DB Transaction içinde atomik kayıt
-    Interceptor->>Domain: DomainEvents oku & temizle
-    Interceptor->>ExpDb: outbox_messages tablosuna IntegrationEvent JSON ekle
-    ExpDb-->>ExpApi: Transaction Commit (Expense + OutboxMessage)
+    Note over OutboxInt,ExpDb: Atomik ACID Transaction: ExpenseRequest + OutboxMessage
+    OutboxInt->>ExpDb: outbox_messages INSERT (ProcessedOnUtc = NULL)
+    ExpDb-->>ExpApi: Commit Basarili
     ExpApi-->>Client: 201 Created / 200 OK
 
-    loop Her 2 saniyede bir (BatchSize=20, MaxRetries=5)
-        Worker->>ExpDb: ProcessedOnUtc IS NULL AND RetryCount < 5 (OccurredOnUtc sırası)
-        Worker->>RMQ: BasicPublishAsync(exchange, routingKey, payload, Persistent=true)
-        alt Yayın Başarılı
-            Worker->>ExpDb: ProcessedOnUtc = UtcNow, LastError = null
-        else Yayın Hatası
-            Worker->>ExpDb: RetryCount++, LastError = ex.Message
+    loop Her 2 saniyede bir - Batch 20, MaxRetries 5
+        Worker->>ExpDb: Bekleyen Outbox kayitlarini oku
+        Worker->>RMQ: BasicPublish (Persistent + X-Correlation-Id)
+        alt Yayin Basarili
+            Worker->>ExpDb: ProcessedOnUtc = UtcNow
+        else Yayin Hatasi
+            Worker->>ExpDb: RetryCount++ ve LastError guncelle
         end
     end
 
     RMQ->>Consumer: Deliver (notification.expense.events, Manual Ack)
-    Consumer->>NotifDb: ExistsBySourceEventIdAsync(EventId)? (Idempotency)
+    Consumer->>NotifDb: ExistsBySourceEventIdAsync(EventId)
     alt Duplicate Event
-        Consumer-->>RMQ: BasicAck (Atlandı)
+        Consumer-->>RMQ: BasicAck (Idempotent atlandi)
     else Yeni Event
-        Consumer->>Polly: GET /api/internal/expenses/{expenseId}
+        Consumer->>Polly: GET /api/internal/expenses/id
         Polly->>ExpApi: X-Internal-Api-Key + X-Tenant-Id + X-Correlation-Id
         alt HTTP 200 OK
             ExpApi-->>Polly: InternalExpenseDetailDto
-        else HTTP Hata / Timeout
-            Polly-->>Consumer: null (Fallback: Event payload kullanılır)
+        else Servis Erisilemez / Timeout
+            Polly-->>Consumer: null (Graceful Degradation: Event payload kullanilir)
         end
-        Consumer->>Consumer: MockNotificationSender.SendAsync()
-        Consumer->>NotifDb: Notification kaydı (Status=Sent / Failed)
-        Consumer-->>RMQ: BasicAck (Hata halinde BasicNack + requeue: true)
+        Consumer->>NotifDb: Notification INSERT (Status = Sent / Failed)
+        alt Isleme Basarili
+            Consumer-->>RMQ: BasicAck
+        else Hata - Deneme 1 veya 2
+            Consumer->>RMQ: Retry Exchange Publish (x-retry-count++, 2sn TTL) + BasicAck
+        else Hata - 3. Deneme de Basarisiz
+            Consumer-->>RMQ: BasicNack (requeue = false) -> Dead-Letter Queue
+        end
     end
 ```
 
-### 7.3 RabbitMQ Topolojisi ve Mesajlaşma Ayarları
+---
 
-| Bileşen | Değer | Özellikler |
+### 6.2 RabbitMQ Exchange, 2 sn TTL Retry ve Dead-Letter Queue
+
+```mermaid
+flowchart LR
+    Pub["OutboxProcessorService\nExpenseService"] -->|"expense.created\nexpense.approved\nexpense.rejected"| ExMain{{"Topic Exchange\nizometri.expense.events"}}
+
+    ExMain -->|"Binding: expense.*"| QMain["Ana Kuyruk\nnotification.expense.events\nDLX -> izometri.expense.events.dlx"]
+    QMain -->|"Manual Ack\nprefetch = 10"| Cons["ExpenseEventsConsumerService\nNotificationService"]
+
+    Cons -->|"Basarili"| Ack["BasicAck\nMesaj Tamamlandi"]
+    Cons -->|"1. ve 2. Hata\nx-retry-count: 1 -> 2"| ExRetry{{"Topic Exchange\nizometri.expense.events.retry"}}
+    ExRetry -->|"Binding: #"| QRetry["Retry Kuyrugu\nnotification.expense.events.retry\nx-message-ttl: 2000ms"]
+    QRetry -->|"2sn Sonra Dead-Letter\nOrijinal Routing Key ile"| ExMain
+
+    Cons -->|"3. Hata - Poison Message\nBasicNack requeue=false"| ExDlx{{"Direct Exchange - DLX\nizometri.expense.events.dlx"}}
+    ExDlx -->|"notification.expense.events.dlq"| QDlq["Dead-Letter Queue\nnotification.expense.events.dlq\nManuel Inceleme / Replay"]
+```
+
+| Bileşen | Adı | Özellikler |
 | --- | --- | --- |
-| **Exchange (Ana)** | `izometri.expense.events` | Tip: `Topic`, `durable: true`, `autoDelete: false` |
-| **Queue (Ana)** | `notification.expense.events` | `durable: true`, `x-dead-letter-exchange: izometri.expense.events.dlx`, `x-dead-letter-routing-key: notification.expense.events.dlq` |
-| **Retry Exchange & Queue** | `izometri.expense.events.retry`<br/>`notification.expense.events.retry` | Tip: `Topic` (`#` binding), `x-message-ttl: 2000` (2 sn gecikmeli tekrar deneme), TTL dolunca orijinal routing key ile ana exchange'e döner |
-| **Dead Letter Exchange & DLQ** | `izometri.expense.events.dlx`<br/>`notification.expense.events.dlq` | Tip: `Direct`, `durable: true`; 3 başarısız deneme sonrası `BasicNack(requeue: false)` ile kalıcı hatalı (*poison*) mesajlar buraya düşer |
-| **Routing Keys** | `expense.created`, `expense.approved`, `expense.rejected` | Üç routing key de `notification.expense.events` kuyruğuna bağlıdır |
-| **Bağlantı Yönetimi** | `RabbitMqConnectionProvider` | Singleton, `SemaphoreSlim(1,1)` thread-safe lazy oluşturma, `AutomaticRecoveryEnabled = true` |
-| **Mesaj Özellikleri** | `BasicProperties` | `Persistent = true`, `ContentType = "application/json"`, `CorrelationId`, `Type` |
-| **AMQP Headers** | `X-Correlation-Id`, `X-Tenant-Id`, `x-retry-count`, `x-last-error` | Dağıtık izleme, tenant bağlamı ve consumer retry takibi için kullanılır |
-| **Outbox Polling** | `OutboxProcessorService` | 2 saniye periyot, `BatchSize = 20`, `MaxRetries = 5`, `OccurredOnUtc` sıralı FIFO |
-| **Consumer QoS, Retry & DLQ** | `ExpenseEventsConsumerService` | `prefetchCount = 10`, `autoAck = false`; başarıda `BasicAck`; 1. ve 2. hatada `x-retry-count` artırılarak 2 sn TTL'li retry kuyruğuna gönderilir; **3. deneme de başarısız olursa `BasicNack(requeue: false)` ile DLQ'ya düşürülür** |
+| **Ana Exchange** | `izometri.expense.events` | `Topic`, `durable: true`, `autoDelete: false` |
+| **Ana Queue** | `notification.expense.events` | `durable: true`, `x-dead-letter-exchange: izometri.expense.events.dlx` |
+| **Retry Exchange & Queue** | `izometri.expense.events.retry` / `notification.expense.events.retry` | `Topic` (`#`), `x-message-ttl: 2000` (2 sn gecikmeli yeniden deneme), TTL bitince ana exchange'e döner |
+| **DLX & DLQ** | `izometri.expense.events.dlx` / `notification.expense.events.dlq` | `Direct`, `durable: true`; `ConsumerRetryPolicy.MaxDeliveryAttempts = 3` aşıldığında `BasicNack(requeue: false)` ile buraya yönlenir |
+| **AMQP Header'ları** | `X-Correlation-Id`, `X-Tenant-Id`, `x-retry-count`, `x-last-error` | Uçtan uca izleme, tenant bağlamı ve hata takibi |
 
-### 7.4 Integration Event Kontratları
+---
 
-Tüm olaylar `IIntegrationEvent` (`EventId`, `OccurredOnUtc`, `TenantId`, `CorrelationId`) arayüzünü uygular:
+### 6.3 Event Kontratları, Idempotency ve Polly Zenginleştirme
 
-| Event Sınıfı | Routing Key | Tetiklenme Anı | Bildirim Hedefi & Kanalı |
+| Integration Event | Routing Key | Tetiklenme Anı | Hedef Alıcı & Kanal |
 | --- | --- | --- | --- |
-| `ExpenseCreatedIntegrationEvent` | `expense.created` | Harcama onaya gönderildiğinde (`Submit` / `saveAsDraft: false`) | Tenant içindeki `HR` rolü (`Channel: InApp`, `RecipientRole: "HR"`) |
-| `ExpenseApprovedIntegrationEvent` | `expense.approved` | Nihai onay tamamlandığında (`<=5.000 TRY` HR; `>5.000 TRY` Admin) | Talebi açan Personel (`Channel: Email`, `RecipientUserId`, `RecipientEmail`) |
-| `ExpenseRejectedIntegrationEvent` | `expense.rejected` | HR veya Admin tarafından reddedildiğinde | Talebi açan Personel (`Channel: Email`, `RecipientUserId`, `RecipientEmail`) |
+| `ExpenseCreatedIntegrationEvent` | `expense.created` | Harcama onaya gönderildiğinde (`Submit` / `saveAsDraft: false`) | Tenant'taki `HR` rolü (`Channel: InApp`, `RecipientRole: "HR"`) |
+| `ExpenseApprovedIntegrationEvent` | `expense.approved` | Nihai onay tamamlandığında (`<=5.000 TRY` HR; `>5.000 TRY` Admin) | Talebi açan Personel (`Channel: Email`, `RecipientUserId`) |
+| `ExpenseRejectedIntegrationEvent` | `expense.rejected` | HR veya Admin tarafından reddedildiğinde | Talebi açan Personel (`Channel: Email`, `RecipientUserId`) |
 
-### 7.5 Idempotency ve Senkron HTTP Zenginleştirme (Polly)
-
-- **Idempotency (At-Least-Once Koruması):**
-  1. Uygulama seviyesi: Handler başında `ExistsBySourceEventIdAsync(evt.EventId)` kontrolü; tekrar eden olay atlanır ve `Ack` edilir.
-  2. Veritabanı seviyesi: `notifications` tablosunda `(TenantId, SourceEventId)` üzerinde partial unique index (`WHERE "IsDeleted" = false`).
-- **Senkron HTTP Zenginleştirme & Graceful Degradation:**
-  - `ExpenseApiClient`, `AddStandardResilienceHandler()` (Polly Retry + Circuit Breaker + Timeout `15 sn`) ile `GET /api/internal/expenses/{expenseId}` uç noktasını çağırır ve dönen detayı `EnrichedMetadataJson` alanında saklar.
-  - `ExpenseService` geçici olarak ulaşılamazsa hata yutularak uyarı loglanır ve `null` dönülür; `NotificationService` **Graceful Degradation** ile event payload'ındaki bilgileri kullanarak bildirimi kesintisiz oluşturur.
+- **Çift Katmanlı Idempotency:** Uygulama seviyesinde `ExistsBySourceEventIdAsync(evt.EventId)` + veritabanı seviyesinde `(TenantId, SourceEventId) WHERE "IsDeleted" = false` partial unique index.
+- **Polly Standard Resilience & Graceful Degradation:** `ExpenseApiClient`, `AddStandardResilienceHandler()` (Retry + Circuit Breaker + 15 sn Timeout) kullanır. `ExpenseService` geçici olarak erişilemezse hata yutulup uyarı loglanır ve event payload'ı ile bildirim kesintisiz oluşturulur.
 
 ---
 
-## 8. Veritabanı Şeması ve İndeks Tasarımı
+## 7. Veritabanı Şeması (Database-per-Service)
 
-### `expense_db` (ExpenseService)
+```mermaid
+erDiagram
+    TENANTS ||--o{ EXPENSE_REQUESTS : "TenantId izolasyonu"
+    TENANTS ||--o{ OUTBOX_MESSAGES : "TenantId"
 
-> Kullanıcılar ve statik roller (`Admin`, `HR`, `Personel`) tamamen **Keycloak** (`izometri` realm) üzerinde yönetilir; `expense_db`'de `users`, `roles` veya `user_roles` tablosu tutulmaz.
-
-| Tablo | Açıklama | Önemli Kolonlar ve İndeksler |
-| --- | --- | --- |
-| `tenants` | Şirket (tenant) kayıtları | `Id`, `Name(200)`, `Code(50)`, `IsActive`, Audit + SoftDelete<br/>**Unique Index:** `(Code) WHERE "IsDeleted" = false` |
-| `expense_requests` | Harcama talepleri ve onay geçmişi | `Id`, `TenantId`, `RequestedByUserId`, `RequestedByFullName(150)`, `RequestedByEmail(256)`, `Category`, `Amount(18,2)`, `Currency`, `AmountInTry(18,2)`, `Description(1000)`, `Status`, `ApprovalStage`, `HrApprovedBy/At`, `AdminApprovedBy/At`, `RejectedBy/At`, `RejectionReason(500)`, Audit + SoftDelete<br/>**Indexler:** `(TenantId, Status, Category, CreatedAt)`, `(TenantId, RequestedByUserId)` |
-| `outbox_messages` | Transactional Outbox tablosu | `Id`, `TenantId`, `EventType(200)`, `RoutingKey(100)`, `Payload`, `CorrelationId(100)`, `OccurredOnUtc`, `ProcessedOnUtc`, `RetryCount`, `LastError`<br/>**Index:** `(ProcessedOnUtc, OccurredOnUtc)` |
-
-### `notification_db` (NotificationService)
-
-| Tablo | Açıklama | Önemli Kolonlar ve İndeksler |
-| --- | --- | --- |
-| `notifications` | Bildirim kayıtları ve zenginleştirme verisi | `Id`, `TenantId`, `SourceEventId`, `ExpenseId`, `RecipientUserId`, `RecipientRole(50)`, `RecipientEmail(256)`, `Type`, `Channel`, `Status`, `Title(250)`, `Message(2000)`, `EnrichedMetadataJson`, `IsRead`, `ReadAt`, `SentAt`, `FailureReason(1000)`, Audit + SoftDelete<br/>**Unique Index (Idempotency):** `(TenantId, SourceEventId) WHERE "IsDeleted" = false`<br/>**Indexler:** `(TenantId, RecipientUserId, IsRead, CreatedAt)`, `(TenantId, RecipientRole, CreatedAt)` |
-
----
-
-## 9. API Endpoint Referansı
-
-### 9.1 Ortak Kurallar, Header'lar ve Hata Formatı
-
-- **Enum Serileştirme (`JsonStringEnumConverter`):** Tüm enum'lar string olarak kullanılır:
-  - `ExpenseCategory`: `Travel`, `Supplies`, `Education`, `Other`
-  - `Currency`: `TRY`, `USD`, `EUR`
-  - `ExpenseStatus`: `Draft`, `Pending`, `Approved`, `Rejected`
-  - `ApprovalStage`: `None`, `PendingHr`, `PendingAdmin`, `Completed`, `Rejected`
-  - `NotificationType`: `ExpenseCreated`, `ExpenseApproved`, `ExpenseRejected`
-  - `NotificationChannel`: `InApp`, `Email`
-  - `NotificationStatus`: `Pending`, `Sent`, `Failed`
-- **Ortak Header'lar:**
-  - `Authorization: Bearer <JWT_TOKEN>` (korumalı tüm uç noktalarda)
-  - `X-Correlation-Id: <id>` (opsiyonel; gönderilmezse otomatik üretilir ve response header'da döner)
-  - `X-Internal-Api-Key` ve `X-Tenant-Id` (yalnızca `/api/internal/expenses/{id}` için)
-- **Standart Sayfalama (`PagedResult<T>`):** Varsayılan `pageNumber=1`, `pageSize=10` (maksimum `100`):
-  ```json
-  {
-    "items": [],
-    "pageNumber": 1,
-    "pageSize": 10,
-    "totalCount": 25,
-    "totalPages": 3,
-    "hasPreviousPage": false,
-    "hasNextPage": true
-  }
-  ```
-- **Standart Hata Formatı (`application/problem+json`):**
-  ```json
-  {
-    "title": "Validation Error",
-    "status": 400,
-    "detail": "Bir veya daha fazla doğrulama hatası oluştu.",
-    "instance": "/api/expenses",
-    "correlationId": "a1b2c3d4e5f64789a0b1c2d3e4f56789",
-    "errors": {
-      "Description": ["Açıklama en az 20 karakter olmalıdır."]
+    TENANTS {
+        uuid Id PK
+        varchar Name
+        varchar Code UK
+        boolean IsActive
+        boolean IsDeleted
+        timestamp CreatedAt
     }
-  }
-  ```
 
-### 9.2 Tüm Endpoint'lerin Özet Tablosu
+    EXPENSE_REQUESTS {
+        uuid Id PK
+        uuid TenantId
+        uuid RequestedByUserId "Keycloak sub"
+        varchar RequestedByFullName
+        varchar RequestedByEmail
+        varchar Category
+        numeric Amount
+        varchar Currency
+        numeric AmountInTry
+        varchar Description
+        varchar Status
+        varchar ApprovalStage
+        uuid HrApprovedBy
+        uuid AdminApprovedBy
+        uuid RejectedBy
+        varchar RejectionReason
+        boolean IsDeleted
+    }
 
-#### ExpenseService (`http://localhost:5001`)
+    OUTBOX_MESSAGES {
+        uuid Id PK
+        uuid TenantId
+        varchar EventType
+        varchar RoutingKey
+        text Payload
+        varchar CorrelationId
+        timestamp OccurredOnUtc
+        timestamp ProcessedOnUtc
+        int RetryCount
+        text LastError
+    }
+
+    NOTIFICATIONS {
+        uuid Id PK
+        uuid TenantId
+        uuid SourceEventId UK
+        uuid ExpenseId
+        uuid RecipientUserId "Keycloak sub"
+        varchar RecipientRole
+        varchar RecipientEmail
+        varchar Type
+        varchar Channel
+        varchar Status
+        varchar Title
+        varchar Message
+        text EnrichedMetadataJson
+        boolean IsRead
+        boolean IsDeleted
+    }
+```
+
+### İndeks ve Kısıt Özeti
+
+| Veritabanı | Tablo | Önemli İndeksler ve Kurallar |
+| --- | --- | --- |
+| **`expense_db`** | `tenants` | `UNIQUE (Code) WHERE "IsDeleted" = false` |
+| **`expense_db`** | `expense_requests` | `INDEX (TenantId, Status, Category, CreatedAt)`, `INDEX (TenantId, RequestedByUserId)`, `RequestedByFullName/Email` snapshot kolonları |
+| **`expense_db`** | `outbox_messages` | `INDEX (ProcessedOnUtc, OccurredOnUtc)` (FIFO polling) |
+| **`notification_db`** | `notifications` | `UNIQUE (TenantId, SourceEventId) WHERE "IsDeleted" = false` (Idempotency), `INDEX (TenantId, RecipientUserId, IsRead, CreatedAt)`, `INDEX (TenantId, RecipientRole, CreatedAt)` |
+
+> [!IMPORTANT]
+> Kullanıcı ve rol tabloları `20261210114956_RemoveLocalUsersAndRoles` migration'ı ile veritabanından kaldırılmıştır; kimlik verisinin tek kaynağı **Keycloak `izometri` realm'ı**dır.
+
+---
+
+## 8. API Endpoint Referansı
+
+### Ortak Kurallar
+- **Enum Serileştirme (`JsonStringEnumConverter`):** Tüm enum değerleri metin olarak gönderilir/döner (`Travel|Supplies|Education|Other`, `TRY|USD|EUR`, `Draft|Pending|Approved|Rejected`, `None|PendingHr|PendingAdmin|Completed|Rejected`, `ExpenseCreated|ExpenseApproved|ExpenseRejected`).
+- **Header'lar:** `Authorization: Bearer <KEYCLOAK_JWT>`, opsiyonel `X-Correlation-Id` (yoksa otomatik üretilir), internal endpoint için `X-Internal-Api-Key` ve `X-Tenant-Id`.
+- **Sayfalama (`PagedResult<T>`):** `pageNumber=1`, `pageSize=10` (maksimum `100`).
+
+### ExpenseService (`http://localhost:5001`)
 
 | # | Metot | Route | Yetki Politikası | Açıklama |
-| --- | --- | --- | --- | --- |
+| :-: | :---: | --- | --- | --- |
 | 1 | `GET` | `/health` | Anonymous | Servis sağlık durumu |
-| 2 | `POST` | `/api/auth/login` | Anonymous | Tenant + e-posta + şifre ile Keycloak RS256 JWT üretir |
-| 3 | `POST` | `/api/users` | `AdminOnly` | Tenant içinde yeni kullanıcı oluşturur (Keycloak senkron) |
-| 4 | `GET` | `/api/users` | `AdminOnly` | Tenant'taki aktif kullanıcıları listeler |
-| 5 | `PUT` | `/api/users/{id}/roles` | `AdminOnly` | Kullanıcının rollerini günceller (çoklu rol, Keycloak senkron) |
-| 6 | `DELETE` | `/api/users/{id}` | `AdminOnly` | Kullanıcıyı soft-delete eder (Keycloak'ta pasife alır) |
-| 7 | `POST` | `/api/expenses` | `PersonelOrAdmin` | Yeni harcama talebi oluşturur (`Draft` veya `Pending`) |
-| 8 | `GET` | `/api/expenses` | `AuthenticatedUser` | Filtreli ve sayfalı harcama listesi (rol bazlı kapsam) |
-| 9 | `GET` | `/api/expenses/{id}` | `AuthenticatedUser` | Tekil harcama detayı (rol bazlı kapsam) |
-| 10 | `PUT` | `/api/expenses/{id}` | `PersonelOrAdmin` | Taslak (`Draft`) harcamayı günceller |
-| 11 | `POST` | `/api/expenses/{id}/submit` | `PersonelOrAdmin` | Taslak harcamayı onaya gönderir (`Draft -> Pending`) |
-| 12 | `POST` | `/api/expenses/{id}/approve` | `HrOrAdmin` | Harcamayı onaylar (`<=5.000 TL` HR; `>5.000 TL` HR -> Admin) |
-| 13 | `POST` | `/api/expenses/{id}/reject` | `HrOrAdmin` | Harcamayı zorunlu red nedeni ile reddeder |
-| 14 | `DELETE` | `/api/expenses/{id}` | `PersonelOrAdmin` | Harcamayı soft-delete eder (Admin her talep; Personel yalnız kendi `Draft` talebi) |
+| 2 | `POST` | `/api/auth/login` | Anonymous | Keycloak RS256 JWT + kullanıcı özeti döner |
+| 3 | `GET` | `/api/users` | `AdminOnly` | Tenant'taki aktif kullanıcıları Keycloak Admin API'den listeler |
+| 4 | `POST` | `/api/users` | `AdminOnly` | Tenant içinde Keycloak kullanıcısı oluşturur (`409` duplicate) |
+| 5 | `PUT` | `/api/users/{id}/roles` | `AdminOnly` | Kullanıcının Keycloak rollerini günceller (çoklu rol) |
+| 6 | `DELETE` | `/api/users/{id}` | `AdminOnly` | Kullanıcıyı Keycloak'ta pasife alır (`enabled=false` + audit) |
+| 7 | `POST` | `/api/expenses` | `PersonelOrAdmin` | Yeni harcama talebi oluşturur (`saveAsDraft`: `Draft` / `Pending`) |
+| 8 | `GET` | `/api/expenses` | `AuthenticatedUser` | Filtreli & sayfalı harcama listesi (`Personel`: kendi, `HR`/`Admin`: tüm tenant) |
+| 9 | `GET` | `/api/expenses/{id}` | `AuthenticatedUser` | Tekil harcama detayı (rol & tenant izolasyonlu) |
+| 10 | `PUT` | `/api/expenses/{id}` | `PersonelOrAdmin` | `Draft` harcamayı sahibi tarafından günceller |
+| 11 | `POST` | `/api/expenses/{id}/submit` | `PersonelOrAdmin` | `Draft` harcamayı onaya gönderir (`expense.created` eventi) |
+| 12 | `POST` | `/api/expenses/{id}/approve` | `HrOrAdmin` | Sıralı onay (`<=5.000 TRY` HR; `>5.000 TRY` HR -> Admin) |
+| 13 | `POST` | `/api/expenses/{id}/reject` | `HrOrAdmin` | Zorunlu red nedeni (10–500 karakter) ile reddeder (`expense.rejected`) |
+| 14 | `DELETE` | `/api/expenses/{id}` | `PersonelOrAdmin` | Soft delete (`Admin`: her kayıt; `Personel`: yalnız kendi `Draft` talebi) |
 | 15 | `GET` | `/api/internal/expenses/{id}` | Internal API Key | `NotificationService` için senkron harcama detay zenginleştirme |
 
-#### NotificationService (`http://localhost:5002`)
+### NotificationService (`http://localhost:5002`)
 
 | # | Metot | Route | Yetki Politikası | Açıklama |
-| --- | --- | --- | --- | --- |
+| :-: | :---: | --- | --- | --- |
 | 16 | `GET` | `/health` | Anonymous | Servis sağlık durumu |
-| 17 | `GET` | `/api/notifications` | `AuthenticatedUser` | Kullanıcının erişebileceği bildirimleri sayfalı listeler |
-| 18 | `PATCH` | `/api/notifications/{id}/read` | `AuthenticatedUser` | Bildirimi okundu olarak işaretler |
-| 19 | `DELETE` | `/api/notifications/{id}` | `AuthenticatedUser` | Bildirimi soft-delete eder |
+| 17 | `GET` | `/api/notifications` | `AuthenticatedUser` | Erişilebilir bildirimleri `isRead`, `type` filtreleriyle sayfalı listeler |
+| 18 | `PATCH` | `/api/notifications/{id}/read` | `AuthenticatedUser` | Bildirimi idempotent olarak okundu işaretler (`EnsureCanAccess`) |
+| 19 | `DELETE` | `/api/notifications/{id}` | `AuthenticatedUser` | Bildirimi soft-delete eder (`EnsureCanAccess`) |
+
+<details>
+<summary><strong>Örnek Uçtan Uca İstek / Yanıt Gövdeleri (Genişletmek için tıklayın)</strong></summary>
+
+#### 1. Giriş Yap (`POST http://localhost:5001/api/auth/login`)
+```json
+{
+  "tenantCode": "ACME",
+  "email": "personel@acme.com",
+  "password": "Password123!"
+}
+```
+
+#### 2. Çift Onay Gerektiren Harcama Oluştur (`POST http://localhost:5001/api/expenses`)
+```json
+{
+  "category": "Education",
+  "amount": 6500,
+  "currency": "TRY",
+  "description": "Cloud Native .NET 10 ve Distributed Systems mimari egitim programi katilim ucreti.",
+  "saveAsDraft": false
+}
+```
+> Atomik olarak `outbox_messages` tablosuna `expense.created` eventi yazılır -> RabbitMQ -> `NotificationService` HR için `InApp` bildirim oluşturur.
+
+#### 3. HR Onayı (`hr@acme.com` token) -> `PendingAdmin`
+`POST http://localhost:5001/api/expenses/{id}/approve`
+
+#### 4. Admin Onayı (`admin@acme.com` token) -> `Approved` + Personele Bildirim
+`POST http://localhost:5001/api/expenses/{id}/approve`
+
+#### 5. Reddetme Örneği (`POST http://localhost:5001/api/expenses/{id}/reject`)
+```json
+{
+  "reason": "Fatura belgesi ve harcama kalem dokumu eksik oldugu icin reddedildi."
+}
+```
+
+#### 6. Standart Hata Yanıtı (`application/problem+json`)
+```json
+{
+  "title": "Validation Error",
+  "status": 400,
+  "detail": "Bir veya daha fazla dogrulama hatasi olustu.",
+  "instance": "/api/expenses",
+  "correlationId": "a1b2c3d4e5f64789a0b1c2d3e4f56789",
+  "errors": {
+    "Description": ["Aciklama en az 20 karakter olmalidir."]
+  }
+}
+```
+
+</details>
 
 ---
 
-### 9.3 ExpenseService Endpoint'leri (`:5001`)
+## 9. Gereksinim Karşılama Matrisi (BR / TR / TB)
 
-#### 1. `GET /health` *(Anonymous)*
-Servisin ayakta olduğunu doğrular. Yanıt (`200 OK`): `{ "service": "ExpenseService", "status": "Healthy", "utcNow": "..." }`.
-
-#### 2. `POST /api/auth/login` *(Anonymous)*
-Tenant kodu, e-posta ve şifre ile kimlik doğrulaması yaparak JWT üretir.
-- **Doğrulama:** `tenantCode` zorunlu (max 50), `email` geçerli e-posta, `password` zorunlu.
-- **İstek:**
-  ```json
-  { "tenantCode": "ACME", "email": "hr@acme.com", "password": "Password123!" }
-  ```
-- **Yanıt (`200 OK`):**
-  ```json
-  {
-    "accessToken": "eyJhbGciOiJIUzI1NiIs...",
-    "userId": "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
-    "tenantId": "11111111-1111-1111-1111-111111111111",
-    "tenantCode": "ACME",
-    "fullName": "Ayşe Demir (ACME HR)",
-    "email": "hr@acme.com",
-    "roles": ["HR"]
-  }
-  ```
-- **Hatalar:** `400 Bad Request` (validasyon), `401 Unauthorized` (hatalı kimlik bilgisi veya pasif kullanıcı/tenant).
-
-#### 3. `POST /api/users` *(`AdminOnly`)*
-Admin'in kendi tenant'ında yeni kullanıcı oluşturur. Aynı e-posta farklı tenant'ta bulunabilir; aynı tenant'ta varsa `409 Conflict` döner.
-- **Doğrulama:** `fullName` (2–150 karakter), `email` (geçerli format), `password` (min. 6 karakter), `roles` (boş olamaz; `Admin`, `HR`, `Personel`).
-- **İstek:**
-  ```json
-  {
-    "fullName": "Deniz Karaca",
-    "email": "deniz@acme.com",
-    "password": "Password123!",
-    "roles": ["HR", "Personel"]
-  }
-  ```
-- **Yanıt (`201 Created`, `Location: /api/users/{id}`):** `UserResponse` (`id`, `tenantId`, `fullName`, `email`, `isActive`, `roles`, `createdAt`).
-
-#### 5. `GET /api/users` *(`AdminOnly`)*
-Yalnızca aktif tenant'taki silinmemiş kullanıcıları rollerle birlikte `FullName` sırasına göre döner (`200 OK`, `UserResponse[]`).
-
-#### 6. `PUT /api/users/{id:guid}/roles` *(`AdminOnly`)*
-Kullanıcının rollerini günceller. Kaldırılan `UserRole` kayıtları hard-delete değil soft-delete edilir.
-- **İstek:** `{ "roles": ["HR", "Admin"] }`
-- **Yanıt:** `200 OK` (`UserResponse`) | `400` | `404 Not Found`.
-
-#### 7. `DELETE /api/users/{id:guid}` *(`AdminOnly`)*
-Kullanıcıyı soft-delete eder (`IsDeleted = true`). Admin kendi hesabını silemez (`400 Domain Rule Violation`).
-- **Yanıt:** `204 No Content` | `400` | `404 Not Found`.
-
-#### 8. `POST /api/expenses` *(`AuthenticatedUser`)*
-Yeni harcama talebi oluşturur.
-- `saveAsDraft: true` -> `Status: Draft`, `ApprovalStage: None` (event üretilmez).
-- `saveAsDraft: false` (varsayılan) -> Anında `Status: Pending`, `ApprovalStage: PendingHr` olur ve Outbox'a `expense.created` eventi yazılır.
-- **Doğrulama:** `category` (`Travel|Supplies|Education|Other`), `amount > 0`, `currency` (`TRY|USD|EUR`), `description` (20–1000 karakter).
-- **İstek:**
-  ```json
-  {
-    "category": "Education",
-    "amount": 6500,
-    "currency": "TRY",
-    "description": "Cloud Native .NET 10 ve Distributed Systems mimari eğitim programı katılım ücreti.",
-    "saveAsDraft": false
-  }
-  ```
-- **Yanıt (`201 Created`, `Location: /api/expenses/{id}`):**
-  ```json
-  {
-    "id": "e1f2...",
-    "tenantId": "11111111-1111-1111-1111-111111111111",
-    "requestedByUserId": "fa92...",
-    "category": "Education",
-    "amount": 6500,
-    "currency": "TRY",
-    "amountInTry": 6500,
-    "requiresAdminApproval": true,
-    "description": "Cloud Native .NET 10 ve Distributed Systems mimari eğitim programı katılım ücreti.",
-    "status": "Pending",
-    "approvalStage": "PendingHr",
-    "hrApprovedBy": null,
-    "hrApprovedAt": null,
-    "adminApprovedBy": null,
-    "adminApprovedAt": null,
-    "rejectedBy": null,
-    "rejectedAt": null,
-    "rejectionReason": null,
-    "createdAt": "2026-12-10T08:30:00Z",
-    "updatedAt": null
-  }
-  ```
-
-#### 9. `GET /api/expenses` *(`AuthenticatedUser`)*
-Harcama taleplerini `CreatedAt` azalan sırada sayfalı listeler.
-- **Rol Kapsamı:** `Personel` yalnız kendi taleplerini; `HR` ve `Admin` tenant'taki tüm talepleri görür.
-- **Query Parametreleri:** `status`, `category`, `fromDate`, `toDate` (`toDate >= fromDate`), `pageNumber` (varsayılan `1`), `pageSize` (varsayılan `10`, max `100`).
-- **Yanıt (`200 OK`):** `PagedResult<ExpenseResponse>`.
-
-#### 10. `GET /api/expenses/{id:guid}` *(`AuthenticatedUser`)*
-Tekil harcama detayını döner. `HR` veya `Admin` olmayan kullanıcı başkasının talebine erişirse `403 Forbidden`, başka tenant'taki kayıt için `404 Not Found` döner.
-
-#### 11. `PUT /api/expenses/{id:guid}` *(`AuthenticatedUser`)*
-Yalnızca `Status == Draft` durumundaki harcamayı **sahibi** tarafından günceller; `AmountInTry` yeniden hesaplanır.
-- **İstek:** `{ "category": "Travel", "amount": 150, "currency": "EUR", "description": "İstanbul-İzmir müşteri toplantısı uçak bileti ve transfer masrafı." }`
-- **Yanıt:** `200 OK` (`ExpenseResponse`) | `400` (taslak değilse) | `403` (sahibi değilse) | `404`.
-
-#### 12. `POST /api/expenses/{id:guid}/submit` *(`AuthenticatedUser`)*
-Taslak harcamayı (`Draft`) yalnızca sahibi tarafından onaya gönderir (`Pending` / `PendingHr`) ve Outbox'a `expense.created` yazar.
-- **Yanıt:** `200 OK` (`ExpenseResponse`) | `400` | `403` | `404`.
-
-#### 13. `POST /api/expenses/{id:guid}/approve` *(`HrOrAdmin`)*
-Onay bekleyen (`Pending`) harcamayı sıralı onay kurallarına göre onaylar:
-- `PendingHr` aşaması: Sadece `HR` onaylayabilir. `AmountInTry <= 5.000 TRY` ise `Approved` + `Completed` + `expense.approved` eventi; `> 5.000 TRY` ise `PendingAdmin` aşamasına geçer.
-- `PendingAdmin` aşaması: Sadece `Admin` onaylayabilir; `Approved` + `Completed` + `expense.approved` eventi üretilir.
-- **Yanıt:** `200 OK` (`ExpenseResponse`) | `400` | `403 Forbidden` (yanlış aşama/rol) | `404`.
-
-#### 14. `POST /api/expenses/{id:guid}/reject` *(`HrOrAdmin`)*
-Onay bekleyen (`Pending`) harcamayı aşamanın yetkili rolü (`PendingHr` -> HR, `PendingAdmin` -> Admin) ile reddeder ve Outbox'a `expense.rejected` yazar.
-- **İstek:** `{ "reason": "Fatura belgesi ve harcama kalem dökümü eksik olduğu için reddedildi." }` *(min. 10, max. 500 karakter)*
-- **Yanıt:** `200 OK` (`ExpenseResponse`) | `400` | `403` | `404`.
-
-#### 15. `DELETE /api/expenses/{id:guid}` *(`AuthenticatedUser`)*
-Harcamayı soft-delete eder. `Admin` tenant içindeki her harcamayı silebilir; diğer roller yalnızca **kendi** **`Draft`** taleplerini silebilir.
-- **Yanıt:** `204 No Content` | `400` | `403` | `404`.
-
-#### 16. `GET /api/internal/expenses/{id:guid}` *(Internal API Key)*
-`NotificationService`'in senkron HTTP zenginleştirme çağrısı için kullanılır.
-- **Zorunlu Header'lar:** `X-Internal-Api-Key` ve `X-Tenant-Id`.
-- **Yanıt:** `200 OK` (`InternalExpenseDetailDto`) | `400` | `401` | `404`.
-
----
-
-### 9.4 NotificationService Endpoint'leri (`:5002`)
-
-#### 17. `GET /health` *(Anonymous)*
-Servis sağlık kontrolü (`200 OK`: `{ "service": "NotificationService", "status": "Healthy", "utcNow": "..." }`).
-
-#### 18. `GET /api/notifications` *(`AuthenticatedUser`)*
-Tenant içindeki erişilebilir bildirimleri `CreatedAt` azalan sırada sayfalı listeler.
-- **Görünürlük:** `Admin` tenant'taki tüm bildirimleri; diğer kullanıcılar kendilerine (`RecipientUserId == userId`) veya rollerine (`RecipientUserId == null && RecipientRole in roles`) gelen bildirimleri görür.
-- **Query Parametreleri:** `isRead` (`bool?`), `type` (`ExpenseCreated|ExpenseApproved|ExpenseRejected`), `pageNumber` (`1`), `pageSize` (`10`, max `100`).
-- **Yanıt (`200 OK`):** `PagedResult<NotificationResponse>`.
-
-#### 19. `PATCH /api/notifications/{id:guid}/read` *(`AuthenticatedUser`)*
-Erişim yetkisi doğrulanan (`EnsureCanAccess`) bildirimi idempotent olarak okundu işaretler (`IsRead = true`, `ReadAt = UtcNow`).
-- **Yanıt:** `200 OK` (`NotificationResponse`) | `403` | `404`.
-
-#### 20. `DELETE /api/notifications/{id:guid}` *(`AuthenticatedUser`)*
-Erişim yetkisi doğrulanan bildirimi soft-delete eder.
-- **Yanıt:** `204 No Content` | `403` | `404`.
-
----
-
-### 9.5 Uçtan Uca Örnek API Akışı
-
-1. **Giriş Yap (JWT Al):**
-   `POST http://localhost:5001/api/auth/login`
-   ```json
-   {
-     "tenantCode": "ACME",
-     "email": "personel@acme.com",
-     "password": "Password123!"
-   }
-   ```
-2. **Harcama Talebi Oluştur (6.500 TRY — HR + Admin sıralı onayı gerektirir):**
-   `POST http://localhost:5001/api/expenses`
-   ```json
-   {
-     "category": "Education",
-     "amount": 6500,
-     "currency": "TRY",
-     "description": "Cloud Native .NET 10 ve Distributed Systems mimari eğitim programı katılım ücreti.",
-     "saveAsDraft": false
-   }
-   ```
-   -> Atomik olarak `outbox_messages` tablosuna `expense.created` eventi yazılır, `OutboxProcessorService` ile RabbitMQ'ya yayınlanır ve `NotificationService` HR için `InApp` bildirim oluşturur.
-3. **HR Onayı (`hr@acme.com` token ile):**
-   `POST http://localhost:5001/api/expenses/{id}/approve`
-   -> Tutar > 5.000 TRY olduğu için `Status: Pending`, `ApprovalStage: PendingAdmin` olur.
-4. **Admin Onayı (`admin@acme.com` token ile):**
-   `POST http://localhost:5001/api/expenses/{id}/approve`
-   -> `Status: Approved`, `ApprovalStage: Completed` olur ve `expense.approved` eventi ile Personele `Email` bildirimi gider.
-5. **Bildirimleri Sorgula:**
-   `GET http://localhost:5002/api/notifications`
+| Kod | Gereksinim | Uygulama Özeti |
+| --- | --- | --- |
+| **BR-1 / TR-2** | Multi-Tenant İzolasyon | Fail-closed `BaseDbContext` Global Query Filter (`TenantId ?? Guid.Empty`) + JWT `tenant_id` + Keycloak `{tenantCode}:{email}` |
+| **BR-2 / TR-4** | Rol Tabanlı Yetkilendirme | Keycloak statik roller (`Admin`, `HR`, `Personel`), çoklu rol desteği, `AdminOnly` / `HrOrAdmin` / `PersonelOrAdmin` / `AuthenticatedUser` |
+| **BR-3** | Harcama Talebi | `ExpenseCategory`, `Money` VO (`TRY`/`USD`/`EUR`), `ExpenseDescription` (20–1000 karakter), `Draft -> Pending -> Approved / Rejected` |
+| **BR-4** | Sıralı Onay Süreci | `<= 5.000 TRY` HR tek onay; `> 5.000 TRY` HR (`PendingAdmin`) -> Admin; zorunlu `RejectionReason` (10–500 karakter) |
+| **BR-5 / TR-7** | Asenkron + Senkron İletişim | RabbitMQ Topic Exchange + 3-deneme Retry/DLQ + `NotificationService -> ExpenseService` Polly HTTP zenginleştirme ve fallback |
+| **BR-6** | Sorgulama & Sayfalama | Personel yalnız kendi kayıtları, HR/Admin tüm tenant; `status`, `category`, `fromDate`, `toDate` filtreleri + `PagedResult<T>` |
+| **TR-1 / TR-5** | Mikroservis & Onion Architecture | 2 bağımsız API, Database-per-Service, `Domain -> Application -> Infrastructure -> Api`, `BuildingBlocks`, VSA |
+| **TR-3** | Soft Delete & Audit | `AuditAndSoftDeleteInterceptor` (fiziksel silmeyi engeller), `!IsDeleted` Global Query Filter, Keycloak pasife alma + audit attribute |
+| **TR-6 / TR-8 / TR-9** | Repo, UoW, Validation, EF Core | `IGenericRepository<T>`, `EfUnitOfWork`, Result-aware `ValidationBehavior`, EF Core 10 + Npgsql Code-First Migrations |
+| **TR-10 / TB-2** | Keycloak OAuth 2.0 / OIDC | Keycloak 26 RS256 JWKS, standart `sub` + `realm_access.roles`, Swagger OAuth2 PKCE, Keycloak Admin API |
+| **TB-1** | Transactional Outbox | `OutboxDomainEventsInterceptor` (atomik kayıt) + `OutboxProcessorService` (polling + retry) |
+| **TB-3 / TB-4 / TB-5 / TB-6** | Test, Docker, Swagger, Logging | 113 Unit + Integration testi, Docker Compose, Swagger OAuth2/JWT, `CorrelationIdMiddleware` & `LoggingBehavior` |
 
 ---
 
 ## 10. Teknoloji Yığını, Yapılandırma ve Test Mimarisi
 
-### Paket Sürümleri (`Directory.Packages.props` — Central Package Management)
+### Merkezi Paket Yönetimi (`Directory.Packages.props`)
 
-| Kategori | Paket | Sürüm |
+| Kategori | Paketler | Sürümler |
 | --- | --- | --- |
 | **CQRS & Validation** | `MediatR` / `FluentValidation` | `12.4.1` / `11.11.0` |
-| **ORM & DB** | `Microsoft.EntityFrameworkCore` / `Npgsql.EntityFrameworkCore.PostgreSQL` | `10.0.3` |
-| **Auth & Docs** | `Microsoft.AspNetCore.Authentication.JwtBearer` / `Swashbuckle.AspNetCore` | `10.0.14` / `10.3.1` |
-| **Messaging & Resilience** | `RabbitMQ.Client` / `Microsoft.Extensions.Http.Resilience` | `7.0.0` / `9.0.0` |
+| **ORM & Veritabanı** | `Microsoft.EntityFrameworkCore` / `Npgsql.EntityFrameworkCore.PostgreSQL` | `10.0.3` |
+| **Kimlik & API Docs** | `Microsoft.AspNetCore.Authentication.JwtBearer` / `Swashbuckle.AspNetCore` | `10.0.14` / `10.3.1` |
+| **Mesajlaşma & Dayanıklılık** | `RabbitMQ.Client` / `Microsoft.Extensions.Http.Resilience` | `7.0.0` / `9.0.0` |
 | **Test** | `xUnit` / `Moq` / `FluentAssertions` / `EF Core InMemory` / `AspNetCore.Mvc.Testing` | `2.9.3` / `4.20.72` / `6.12.0` / `10.0.7` / `10.0.14` |
 
 ### Kritik Yapılandırma Anahtarları
-- `ConnectionStrings:ExpenseDb` / `ConnectionStrings:NotificationDb`
-- `Database:AutoMigrateAndSeed` / `Database:AutoMigrate`
-- `Jwt:SecretKey`, `Jwt:Issuer`, `Jwt:Audience`, `Jwt:ExpirationMinutes` (`120`)
-- `InternalAuth:ApiKey` (`izometri-internal-service-secret-key-2026`)
-- `Services:ExpenseServiceBaseUrl` (lokalde `http://localhost:5001`, Docker'da `http://expense-service:8080`)
-- `RabbitMq:HostName`, `Port`, `UserName`, `Password`, `VirtualHost`
-- `CurrencyRates:USD` (`35.0`), `CurrencyRates:EUR` (`38.0`)
 
-### Birim ve Entegrasyon Testleri (`dotnet test IzometriCase.sln`)
-Toplam **113 test** (**96 birim testi** + **17 HTTP entegrasyon testi** — Docker/DB/RabbitMQ/Keycloak bağımlılığı olmadan tamamen izole çalışır):
-- **`tests/ExpenseService.UnitTests` (78 birim testi):** Result Pattern ve `ValidationBehavior`, Value Object sınır değerleri (19/20/1001 karakter açıklama, 9/10/501 karakter red nedeni, 0/negatif tutar, e-posta normalizasyonu), 5.000 TL altı/üstü ve USD/EUR dönüşümlü sıralı onay iş akışı, çoklu rol onayı, tüm CQRS handler senaryoları (Keycloak-only `/api/auth/login` ve `/api/users` dahil), fail-closed Multi-Tenancy (`TenantId == null` dahil), Soft Delete, Outbox atomikliği ve standart OIDC `KeycloakClaimsMapper` testleri.
-- **`tests/NotificationService.UnitTests` (18 birim testi):** RabbitMQ event handler'ları, 3 denemeli retry + DLQ politikası (`ConsumerRetryPolicy`), senkron HTTP zenginleştirme ve Graceful Degradation fallback, sender hata durumu (`Failed`), `SourceEventId` idempotency, okundu işaretleme idempotency, rol/kullanıcı görünürlük filtreleri, fail-closed multi-tenant izolasyon ve soft delete testleri.
-- **`tests/ExpenseService.IntegrationTests` (13 HTTP entegrasyon testi):** `WebApplicationFactory<Program>` ile tam ASP.NET Core HTTP pipeline testleri — `/health` ve `X-Correlation-Id` yayılımı, bozuk JSON -> `400 ProblemDetails`, FluentValidation alan hataları, `401 Unauthorized`, `/api/auth/login` + `/api/users` Admin CRUD/çoklu rol/soft-delete ve `409 Conflict`, `POST/PUT/submit/DELETE /api/expenses` üzerinde `PersonelOrAdmin` politikası (HR -> `403`, Admin & Personel -> `201`), `<= 5.000 TRY` HR tek aşamalı onay ve `> 5.000 TRY` HR -> Admin sıralı onay + atomik `OutboxMessages` kaydı, reddetme (`rejectionReason`), rol/tenant izolasyonu (`ACME` vs `BETA`) ve `GET /api/internal/expenses/{id}` API Key doğrulaması.
-- **`tests/NotificationService.IntegrationTests` (4 HTTP entegrasyon testi):** `WebApplicationFactory<Program>` ile `/health` & `X-Correlation-Id`, `401 Unauthorized`, pagination validasyon (`400`), event işleme + `SourceEventId` idempotency + zenginleştirme & fallback, rol bazlı (HR broadcast) ve kullanıcı bazlı (`Personel` yalnız kendi bildirimi) görünürlük/erişim kısıtları (`403`), cross-tenant `404` izolasyonu, `PATCH /api/notifications/{id}/read` ve `DELETE /api/notifications/{id}` soft delete doğrulaması.
+| Anahtar Grubu | Örnek / Varsayılan Değer |
+| --- | --- |
+| `ConnectionStrings:ExpenseDb` / `NotificationDb` | PostgreSQL 16 bağlantı dizeleri (`npgsql.EnableRetryOnFailure(3)`) |
+| `Database:AutoMigrateAndSeed` / `AutoMigrate` | `true` (açılışta otomatik migration + idempotent seed) |
+| `Keycloak:*` | `Authority`, `PublicAuthority`, `MetadataAddress`, `AdminBaseUrl`, `Realm` (`izometri`), `Audience` / `ClientId` (`expense-platform-api`), `ClientSecret`, `SwaggerClientId` |
+| `InternalAuth:ApiKey` | `izometri-internal-service-secret-key-2026` |
+| `Services:ExpenseServiceBaseUrl` | Lokal: `http://localhost:5001` / Docker: `http://expense-service:8080` |
+| `RabbitMq:*` | `HostName`, `Port`, `UserName`, `Password`, `VirtualHost` |
+| `CurrencyRates:USD` / `EUR` | `35.0` / `38.0` |
 
-### AI Agent Harness ve Skill Dosyaları
-- `AGENTS.md`: Proje haritası, mimari değişmezler (Multi-Tenancy, Soft Delete, Result Pattern, Outbox, Onion katman kuralları) ve doğrulama komutları.
-- `.agents/skills/`: `architect/SKILL.md`, `tests/SKILL.md`, `vertical-slice/SKILL.md`, `messaging-outbox/SKILL.md`.
+### Otomatik Test Paketi (`dotnet test IzometriCase.sln` — 113 Test)
+
+| Test Projesi | Tür | Adet | Kapsam |
+| --- | --- | :-: | --- |
+| `tests/ExpenseService.UnitTests` | Unit | **78** | Result Pattern, `ValidationBehavior`, Value Object sınır değerleri, `<=5.000` / `>5.000 TRY` ve USD/EUR onay akışı, çoklu rol, CQRS handler'lar, fail-closed Multi-Tenancy, Soft Delete, Outbox atomikliği, `KeycloakClaimsMapper` |
+| `tests/NotificationService.UnitTests` | Unit | **18** | Event handler'ları, 3-deneme `ConsumerRetryPolicy`, HTTP zenginleştirme & fallback, `SourceEventId` idempotency, okundu işaretleme, rol/tenant izolasyonu ve soft delete |
+| `tests/ExpenseService.IntegrationTests` | Integration | **13** | `WebApplicationFactory<Program>` ile tam HTTP pipeline: `/health`, `X-Correlation-Id`, bozuk JSON (`400`), validasyon, Keycloak-only `/api/auth/login` & `/api/users` CRUD, `PersonelOrAdmin` (`HR -> 403`), onay/red + Outbox, multi-tenant izolasyon, internal API Key |
+| `tests/NotificationService.IntegrationTests` | Integration | **4** | `WebApplicationFactory<Program>` ile `/health`, `401`, pagination validasyon (`400`), event işleme + idempotency + fallback, HR/Personel/Admin erişim kuralları (`403`/`404`), `PATCH /read`, soft delete |
+
+### AI Agent Harness & Skills
+- [AGENTS.md](AGENTS.md): Proje haritası, mimari değişmezler (Multi-Tenancy, Soft Delete, Result Pattern, Outbox, Onion sınırları) ve doğrulama komutları.
+- `.agents/skills/`: `architect/SKILL.md`, `vertical-slice/SKILL.md`, `messaging-outbox/SKILL.md`, `tests/SKILL.md`.
