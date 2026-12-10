@@ -98,7 +98,7 @@ public sealed class UpdateExpenseEndpoint : IEndpoint
             })
             .WithTags("Expenses")
             .WithName("UpdateDraftExpense")
-            .RequireAuthorization(AuthorizationPolicies.PersonelOnly)
+            .RequireAuthorization(AuthorizationPolicies.PersonelOrAdmin)
             .Produces<ExpenseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)

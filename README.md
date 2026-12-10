@@ -528,11 +528,11 @@ Tüm olaylar `IIntegrationEvent` (`EventId`, `OccurredOnUtc`, `TenantId`, `Corre
 | 4 | `GET` | `/api/users` | `AdminOnly` | Tenant'taki aktif kullanıcıları listeler |
 | 5 | `PUT` | `/api/users/{id}/roles` | `AdminOnly` | Kullanıcının rollerini günceller (çoklu rol, Keycloak senkron) |
 | 6 | `DELETE` | `/api/users/{id}` | `AdminOnly` | Kullanıcıyı soft-delete eder (Keycloak'ta pasife alır) |
-| 7 | `POST` | `/api/expenses` | `PersonelOnly` | Yeni harcama talebi oluşturur (`Draft` veya `Pending`) |
+| 7 | `POST` | `/api/expenses` | `PersonelOrAdmin` | Yeni harcama talebi oluşturur (`Draft` veya `Pending`) |
 | 8 | `GET` | `/api/expenses` | `AuthenticatedUser` | Filtreli ve sayfalı harcama listesi (rol bazlı kapsam) |
 | 9 | `GET` | `/api/expenses/{id}` | `AuthenticatedUser` | Tekil harcama detayı (rol bazlı kapsam) |
-| 10 | `PUT` | `/api/expenses/{id}` | `PersonelOnly` | Taslak (`Draft`) harcamayı günceller |
-| 11 | `POST` | `/api/expenses/{id}/submit` | `PersonelOnly` | Taslak harcamayı onaya gönderir (`Draft -> Pending`) |
+| 10 | `PUT` | `/api/expenses/{id}` | `PersonelOrAdmin` | Taslak (`Draft`) harcamayı günceller |
+| 11 | `POST` | `/api/expenses/{id}/submit` | `PersonelOrAdmin` | Taslak harcamayı onaya gönderir (`Draft -> Pending`) |
 | 12 | `POST` | `/api/expenses/{id}/approve` | `HrOrAdmin` | Harcamayı onaylar (`<=5.000 TL` HR; `>5.000 TL` HR -> Admin) |
 | 13 | `POST` | `/api/expenses/{id}/reject` | `HrOrAdmin` | Harcamayı zorunlu red nedeni ile reddeder |
 | 14 | `DELETE` | `/api/expenses/{id}` | `PersonelOrAdmin` | Harcamayı soft-delete eder (Admin her talep; Personel yalnız kendi `Draft` talebi) |
