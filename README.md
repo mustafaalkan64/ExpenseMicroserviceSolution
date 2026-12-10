@@ -747,7 +747,7 @@ Erişim yetkisi doğrulanan bildirimi soft-delete eder.
 | **ORM & DB** | `Microsoft.EntityFrameworkCore` / `Npgsql.EntityFrameworkCore.PostgreSQL` | `10.0.3` |
 | **Auth & Docs** | `Microsoft.AspNetCore.Authentication.JwtBearer` / `Swashbuckle.AspNetCore` | `10.0.14` / `10.3.1` |
 | **Messaging & Resilience** | `RabbitMQ.Client` / `Microsoft.Extensions.Http.Resilience` | `7.0.0` / `9.0.0` |
-| **Test** | `xUnit` / `Moq` / `FluentAssertions` / `EF Core InMemory` | `2.9.3` / `4.20.72` / `6.12.0` / `10.0.7` |
+| **Test** | `xUnit` / `Moq` / `FluentAssertions` / `EF Core InMemory` / `AspNetCore.Mvc.Testing` | `2.9.3` / `4.20.72` / `6.12.0` / `10.0.7` / `10.0.14` |
 
 ### Kritik Yapılandırma Anahtarları
 - `ConnectionStrings:ExpenseDb` / `ConnectionStrings:NotificationDb`
@@ -758,10 +758,12 @@ Erişim yetkisi doğrulanan bildirimi soft-delete eder.
 - `RabbitMq:HostName`, `Port`, `UserName`, `Password`, `VirtualHost`
 - `CurrencyRates:USD` (`35.0`), `CurrencyRates:EUR` (`38.0`)
 
-### Birim Testleri (`dotnet test IzometriCase.sln`)
-Toplam **88 birim testi** (happy path + boundary + edge case):
-- **`tests/ExpenseService.UnitTests` (74 test):** Result Pattern ve `ValidationBehavior`, Value Object sınır değerleri (19/20/1001 karakter açıklama, 9/10/501 karakter red nedeni, 0/negatif tutar, e-posta normalizasyonu), 5.000 TL altı/üstü ve USD/EUR dönüşümlü sıralı onay iş akışı, çoklu rol onayı, tüm CQRS handler senaryoları, fail-closed Multi-Tenancy (`TenantId == null` dahil), tenant bazlı e-posta tekilliği, Soft Delete, Outbox atomikliği ve PBKDF2 şifre doğrulama.
-- **`tests/NotificationService.UnitTests` (14 test):** RabbitMQ event handler'ları, senkron HTTP zenginleştirme ve Graceful Degradation fallback, sender hata durumu (`Failed`), `SourceEventId` idempotency, okundu işaretleme idempotency, rol/kullanıcı görünürlük filtreleri, fail-closed multi-tenant izolasyon ve soft delete testleri.
+### Birim ve Entegrasyon Testleri (`dotnet test IzometriCase.sln`)
+Toplam **115 test** (**98 birim testi** + **17 HTTP entegrasyon testi** — Docker/DB/RabbitMQ/Keycloak bağımlılığı olmadan tamamen izole çalışır):
+- **`tests/ExpenseService.UnitTests` (80 birim testi):** Result Pattern ve `ValidationBehavior`, Value Object sınır değerleri (19/20/1001 karakter açıklama, 9/10/501 karakter red nedeni, 0/negatif tutar, e-posta normalizasyonu), 5.000 TL altı/üstü ve USD/EUR dönüşümlü sıralı onay iş akışı, çoklu rol onayı, tüm CQRS handler senaryoları, fail-closed Multi-Tenancy (`TenantId == null` dahil), tenant bazlı e-posta tekilliği, Soft Delete, Outbox atomikliği ve PBKDF2 şifre doğrulama.
+- **`tests/NotificationService.UnitTests` (18 birim testi):** RabbitMQ event handler'ları, 3 denemeli retry + DLQ politikası (`ConsumerRetryPolicy`), senkron HTTP zenginleştirme ve Graceful Degradation fallback, sender hata durumu (`Failed`), `SourceEventId` idempotency, okundu işaretleme idempotency, rol/kullanıcı görünürlük filtreleri, fail-closed multi-tenant izolasyon ve soft delete testleri.
+- **`tests/ExpenseService.IntegrationTests` (13 HTTP entegrasyon testi):** `WebApplicationFactory<Program>` ile tam ASP.NET Core HTTP pipeline testleri — `/health` ve `X-Correlation-Id` yayılımı, bozuk JSON -> `400 ProblemDetails`, FluentValidation alan hataları, `401 Unauthorized`, `/api/auth/login` + `/api/users` Admin CRUD/çoklu rol/soft-delete ve `409 Conflict`, `POST/PUT/submit/DELETE /api/expenses` üzerinde `PersonelOrAdmin` politikası (HR -> `403`, Admin & Personel -> `201`), `<= 5.000 TRY` HR tek aşamalı onay ve `> 5.000 TRY` HR -> Admin sıralı onay + atomik `OutboxMessages` kaydı, reddetme (`rejectionReason`), rol/tenant izolasyonu (`ACME` vs `BETA`) ve `GET /api/internal/expenses/{id}` API Key doğrulaması.
+- **`tests/NotificationService.IntegrationTests` (4 HTTP entegrasyon testi):** `WebApplicationFactory<Program>` ile `/health` & `X-Correlation-Id`, `401 Unauthorized`, pagination validasyon (`400`), event işleme + `SourceEventId` idempotency + zenginleştirme & fallback, rol bazlı (HR broadcast) ve kullanıcı bazlı (`Personel` yalnız kendi bildirimi) görünürlük/erişim kısıtları (`403`), cross-tenant `404` izolasyonu, `PATCH /api/notifications/{id}/read` ve `DELETE /api/notifications/{id}` soft delete doğrulaması.
 
 ### AI Agent Harness ve Skill Dosyaları
 - `AGENTS.md`: Proje haritası, mimari değişmezler (Multi-Tenancy, Soft Delete, Result Pattern, Outbox, Onion katman kuralları) ve doğrulama komutları.

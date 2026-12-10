@@ -14,6 +14,10 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
 });
+builder.Services.Configure<RouteHandlerOptions>(options =>
+{
+    options.ThrowOnBadRequest = true;
+});
 
 builder.Services.AddBuildingBlocksCore(builder.Configuration);
 builder.Services.AddJwtAuthenticationAndPolicies(builder.Configuration);

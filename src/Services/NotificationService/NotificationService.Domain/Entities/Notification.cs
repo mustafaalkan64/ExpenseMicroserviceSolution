@@ -127,8 +127,12 @@ public sealed class Notification : AggregateRoot
         if (actingRoles.Contains("Admin", StringComparer.OrdinalIgnoreCase))
             return Result.Success();
 
-        if (RecipientUserId.HasValue && RecipientUserId.Value == actingUserId)
-            return Result.Success();
+        if (RecipientUserId.HasValue)
+        {
+            return RecipientUserId.Value == actingUserId
+                ? Result.Success()
+                : Error.Forbidden("Bu bildirime erişim yetkiniz bulunmamaktadır.");
+        }
 
         if (!string.IsNullOrWhiteSpace(RecipientRole) &&
             actingRoles.Contains(RecipientRole, StringComparer.OrdinalIgnoreCase))

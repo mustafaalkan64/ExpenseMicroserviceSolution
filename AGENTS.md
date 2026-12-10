@@ -15,7 +15,9 @@ This file is the primary operational harness for AI coding agents working in `Ex
 | `src/Services/ExpenseService/*` | Keycloak OAuth2/OIDC login & Admin API user/role sync (`KeycloakIdentityProviderService`), User/Role admin CRUD, Expense lifecycle & sequential approval workflow, Outbox interceptor/worker, Internal enrichment endpoint (`:5001`) |
 | `src/Services/NotificationService/*` | RabbitMQ consumer (`ExpenseEventsConsumerService`), Polly HTTP enrichment client (`ExpenseApiClient`), Notification CRUD/read API (`:5002`) |
 | `tests/ExpenseService.UnitTests` | xUnit + Moq + FluentAssertions + EF InMemory unit tests for Result pattern, Domain, Handlers, Multi-tenancy, Soft Delete, Outbox |
-| `tests/NotificationService.UnitTests` | xUnit + Moq + FluentAssertions + EF InMemory unit tests for Event Processing, Idempotency, Fallback, Notifications API, Isolation, Soft Delete |
+| `tests/NotificationService.UnitTests` | xUnit + Moq + FluentAssertions + EF InMemory unit tests for Event Processing, Idempotency, Fallback, Notifications API, Isolation, Soft Delete, RabbitMQ Retry/DLQ policy |
+| `tests/ExpenseService.IntegrationTests` | `WebApplicationFactory<Program>` HTTP integration tests for middleware, auth/policies, users/roles, expense workflows, outbox persistence, multi-tenancy, soft delete, internal endpoint |
+| `tests/NotificationService.IntegrationTests` | `WebApplicationFactory<Program>` HTTP integration tests for health/correlation, auth, event processing + idempotency + fallback, role/user visibility, mark-as-read, soft delete |
 
 ---
 
@@ -73,8 +75,7 @@ dotnet build IzometriCase.sln
 dotnet test IzometriCase.sln
 
 # Sandboxed / single-node mode (if MSBuild named pipes are restricted in environment)
-dotnet test tests/ExpenseService.UnitTests/ExpenseService.UnitTests.csproj --no-restore -m:1 -nr:false -p:UseSharedCompilation=false
-dotnet test tests/NotificationService.UnitTests/NotificationService.UnitTests.csproj --no-restore -m:1 -nr:false -p:UseSharedCompilation=false
+dotnet test IzometriCase.sln --no-restore -m:1 -nr:false -p:UseSharedCompilation=false
 
 # Full stack via Docker Compose
 docker compose up --build
@@ -85,5 +86,5 @@ docker compose up --build
 - [ ] New/changed handlers and domain operations follow the **Result Pattern** (`Result` / `Result<T>`).
 - [ ] Multi-tenancy (`ITenantEntity`), Soft Delete (`ISoftDeletable`), and Audit fields intact.
 - [ ] EF Core migration added if any entity/configuration changed (`dotnet ef migrations add ...`).
-- [ ] Both happy-path and edge-case unit tests added and **100% passing**.
+- [ ] Both happy-path and edge-case unit + integration tests added and **100% passing**.
 - [ ] `README.md` updated if endpoints, events, or configuration keys changed.
