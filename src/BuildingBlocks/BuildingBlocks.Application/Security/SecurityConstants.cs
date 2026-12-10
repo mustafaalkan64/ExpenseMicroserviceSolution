@@ -20,5 +20,7 @@ public static class AuthorizationPolicies
 {
     public const string AdminOnly = "AdminOnly";
     public const string HrOrAdmin = "HrOrAdmin";
+    public const string PersonelOnly = "PersonelOnly";
+    public const string PersonelOrAdmin = "PersonelOrAdmin";
     public const string AuthenticatedUser = "AuthenticatedUser";
 }

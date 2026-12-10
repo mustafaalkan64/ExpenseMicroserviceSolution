@@ -52,7 +52,7 @@ public sealed class DeleteExpenseEndpoint : IEndpoint
             })
             .WithTags("Expenses")
             .WithName("DeleteExpense")
-            .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
+            .RequireAuthorization(AuthorizationPolicies.PersonelOrAdmin)
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)

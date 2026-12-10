@@ -421,14 +421,16 @@ sequenceDiagram
 
 | Bileşen | Değer | Özellikler |
 | --- | --- | --- |
-| **Exchange** | `izometri.expense.events` | Tip: `Topic`, `durable: true`, `autoDelete: false` |
-| **Queue** | `notification.expense.events` | `durable: true`, `exclusive: false`, `autoDelete: false` |
+| **Exchange (Ana)** | `izometri.expense.events` | Tip: `Topic`, `durable: true`, `autoDelete: false` |
+| **Queue (Ana)** | `notification.expense.events` | `durable: true`, `x-dead-letter-exchange: izometri.expense.events.dlx`, `x-dead-letter-routing-key: notification.expense.events.dlq` |
+| **Retry Exchange & Queue** | `izometri.expense.events.retry`<br/>`notification.expense.events.retry` | Tip: `Topic` (`#` binding), `x-message-ttl: 2000` (2 sn gecikmeli tekrar deneme), TTL dolunca orijinal routing key ile ana exchange'e döner |
+| **Dead Letter Exchange & DLQ** | `izometri.expense.events.dlx`<br/>`notification.expense.events.dlq` | Tip: `Direct`, `durable: true`; 3 başarısız deneme sonrası `BasicNack(requeue: false)` ile kalıcı hatalı (*poison*) mesajlar buraya düşer |
 | **Routing Keys** | `expense.created`, `expense.approved`, `expense.rejected` | Üç routing key de `notification.expense.events` kuyruğuna bağlıdır |
 | **Bağlantı Yönetimi** | `RabbitMqConnectionProvider` | Singleton, `SemaphoreSlim(1,1)` thread-safe lazy oluşturma, `AutomaticRecoveryEnabled = true` |
 | **Mesaj Özellikleri** | `BasicProperties` | `Persistent = true`, `ContentType = "application/json"`, `CorrelationId`, `Type` |
-| **AMQP Headers** | `X-Correlation-Id`, `X-Tenant-Id` | Dağıtık izleme ve tenant izolasyonu için her mesaja eklenir |
+| **AMQP Headers** | `X-Correlation-Id`, `X-Tenant-Id`, `x-retry-count`, `x-last-error` | Dağıtık izleme, tenant bağlamı ve consumer retry takibi için kullanılır |
 | **Outbox Polling** | `OutboxProcessorService` | 2 saniye periyot, `BatchSize = 20`, `MaxRetries = 5`, `OccurredOnUtc` sıralı FIFO |
-| **Consumer QoS & Ack** | `ExpenseEventsConsumerService` | `prefetchCount = 10`, `autoAck = false`; başarıda `BasicAck`, hatada `BasicNack(requeue: true)`; bağlantı hatasında 5 sn yeniden deneme |
+| **Consumer QoS, Retry & DLQ** | `ExpenseEventsConsumerService` | `prefetchCount = 10`, `autoAck = false`; başarıda `BasicAck`; 1. ve 2. hatada `x-retry-count` artırılarak 2 sn TTL'li retry kuyruğuna gönderilir; **3. deneme de başarısız olursa `BasicNack(requeue: false)` ile DLQ'ya düşürülür** |
 
 ### 7.4 Integration Event Kontratları
 
@@ -526,14 +528,14 @@ Tüm olaylar `IIntegrationEvent` (`EventId`, `OccurredOnUtc`, `TenantId`, `Corre
 | 4 | `GET` | `/api/users` | `AdminOnly` | Tenant'taki aktif kullanıcıları listeler |
 | 5 | `PUT` | `/api/users/{id}/roles` | `AdminOnly` | Kullanıcının rollerini günceller (çoklu rol, Keycloak senkron) |
 | 6 | `DELETE` | `/api/users/{id}` | `AdminOnly` | Kullanıcıyı soft-delete eder (Keycloak'ta pasife alır) |
-| 7 | `POST` | `/api/expenses` | `AuthenticatedUser` | Yeni harcama talebi oluşturur (`Draft` veya `Pending`) |
+| 7 | `POST` | `/api/expenses` | `PersonelOnly` | Yeni harcama talebi oluşturur (`Draft` veya `Pending`) |
 | 8 | `GET` | `/api/expenses` | `AuthenticatedUser` | Filtreli ve sayfalı harcama listesi (rol bazlı kapsam) |
 | 9 | `GET` | `/api/expenses/{id}` | `AuthenticatedUser` | Tekil harcama detayı (rol bazlı kapsam) |
-| 10 | `PUT` | `/api/expenses/{id}` | `AuthenticatedUser` | Taslak (`Draft`) harcamayı günceller |
-| 11 | `POST` | `/api/expenses/{id}/submit` | `AuthenticatedUser` | Taslak harcamayı onaya gönderir (`Draft -> Pending`) |
+| 10 | `PUT` | `/api/expenses/{id}` | `PersonelOnly` | Taslak (`Draft`) harcamayı günceller |
+| 11 | `POST` | `/api/expenses/{id}/submit` | `PersonelOnly` | Taslak harcamayı onaya gönderir (`Draft -> Pending`) |
 | 12 | `POST` | `/api/expenses/{id}/approve` | `HrOrAdmin` | Harcamayı onaylar (`<=5.000 TL` HR; `>5.000 TL` HR -> Admin) |
 | 13 | `POST` | `/api/expenses/{id}/reject` | `HrOrAdmin` | Harcamayı zorunlu red nedeni ile reddeder |
-| 14 | `DELETE` | `/api/expenses/{id}` | `AuthenticatedUser` | Harcamayı soft-delete eder (Admin her talep; sahip yalnız `Draft`) |
+| 14 | `DELETE` | `/api/expenses/{id}` | `PersonelOrAdmin` | Harcamayı soft-delete eder (Admin her talep; Personel yalnız kendi `Draft` talebi) |
 | 15 | `GET` | `/api/internal/expenses/{id}` | Internal API Key | `NotificationService` için senkron harcama detay zenginleştirme |
 
 #### NotificationService (`http://localhost:5002`)

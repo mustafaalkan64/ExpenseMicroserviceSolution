@@ -179,6 +179,10 @@ public static class BuildingBlocksServiceCollectionExtensions
                 policy.RequireAuthenticatedUser().RequireRole(StaticRoles.Admin))
             .AddPolicy(AuthorizationPolicies.HrOrAdmin, policy =>
                 policy.RequireAuthenticatedUser().RequireRole(StaticRoles.HR, StaticRoles.Admin))
+            .AddPolicy(AuthorizationPolicies.PersonelOnly, policy =>
+                policy.RequireAuthenticatedUser().RequireRole(StaticRoles.Personel))
+            .AddPolicy(AuthorizationPolicies.PersonelOrAdmin, policy =>
+                policy.RequireAuthenticatedUser().RequireRole(StaticRoles.Personel, StaticRoles.Admin))
             .AddPolicy(AuthorizationPolicies.AuthenticatedUser, policy =>
                 policy.RequireAuthenticatedUser());
 

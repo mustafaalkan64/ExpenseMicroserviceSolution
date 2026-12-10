@@ -20,10 +20,12 @@ Use this skill whenever touching asynchronous events, RabbitMQ topology, the Out
 
 ## 2. RabbitMQ Topology (`BuildingBlocks.Contracts.Messaging.RabbitMqConstants`)
 
-- **Exchange**: `izometri.expense.events` (`Topic`, `durable: true`, `autoDelete: false`)
-- **Queue**: `notification.expense.events` (`durable: true`, `exclusive: false`, `autoDelete: false`, `prefetchCount: 10`, `autoAck: false`)
+- **Main Exchange**: `izometri.expense.events` (`Topic`, `durable: true`, `autoDelete: false`)
+- **Main Queue**: `notification.expense.events` (`durable: true`, `prefetchCount: 10`, `autoAck: false`, `x-dead-letter-exchange: izometri.expense.events.dlx`, `x-dead-letter-routing-key: notification.expense.events.dlq`)
+- **Delayed Retry Exchange & Queue**: `izometri.expense.events.retry` (`Topic`, `#` binding) -> `notification.expense.events.retry` (`x-message-ttl: 2000`, `x-dead-letter-exchange: izometri.expense.events`)
+- **Dead Letter Exchange & DLQ**: `izometri.expense.events.dlx` (`Direct`, `durable: true`) -> `notification.expense.events.dlq` (`durable: true`)
 - **Routing Keys**: `expense.created`, `expense.approved`, `expense.rejected`
-- **Delivery Semantics**: `Persistent = true`; `BasicAck` on success, `BasicNack(requeue: true)` on unhandled processing failure.
+- **Delivery & Retry Semantics**: `Persistent = true`; `BasicAck` on success; on failure, `ConsumerRetryPolicy` retries up to 3 attempts total (`x-retry-count` 1 and 2 via 2s TTL retry queue), then routes to DLQ via `BasicNack(requeue: false)` after attempt 3 fails.
 
 ## 3. Adding a New Integration Event (Checklist)
 

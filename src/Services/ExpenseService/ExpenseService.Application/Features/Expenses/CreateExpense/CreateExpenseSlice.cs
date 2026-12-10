@@ -114,8 +114,9 @@ public sealed class CreateExpenseEndpoint : IEndpoint
             })
             .WithTags("Expenses")
             .WithName("CreateExpense")
-            .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
+            .RequireAuthorization(AuthorizationPolicies.PersonelOnly)
             .Produces<ExpenseResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest);
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden);
     }
 }

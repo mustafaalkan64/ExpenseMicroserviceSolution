@@ -57,7 +57,7 @@ public sealed class SubmitExpenseEndpoint : IEndpoint
             })
             .WithTags("Expenses")
             .WithName("SubmitExpense")
-            .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
+            .RequireAuthorization(AuthorizationPolicies.PersonelOnly)
             .Produces<ExpenseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
