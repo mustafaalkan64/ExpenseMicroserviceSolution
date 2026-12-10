@@ -242,6 +242,9 @@ tests/
 
 ## 6. Mimari Desenler ve Tasarım Prensipleri
 
+- **Domain-Driven Design (DDD), CQRS, VSA ve Result Pattern:** Tüm CQRS handler'ları (`IRequest<Result<T>>` / `IRequest<Result>`) ve domain durum geçiş metotları (`UpdateDraft`, `Submit`, `Approve`, `Reject`, `EnsureCanSoftDelete`, `ReplaceRoles`, `MarkAsRead`) exception fırlatmak yerine `BuildingBlocks.Domain.Results.Result` / `Error` döner. `ValidationBehavior` doğrulama hatalarını doğrudan `Error.Validation` sonucuna çevirir; Minimal API uç noktaları `result.ToHttpResult(httpContext, ...)` ile RFC 7807 `ProblemDetails` (`correlationId`, `errorCode`, `errors`) üretir.
+- **Bozuk JSON Koruması:** `GlobalExceptionMiddleware`, beklenmeyen hatalar için güvenlik ağı görevi görür ve bozuk JSON (`BadHttpRequestException` / `JsonException`) gövdelerini `400 Bad Request` olarak döner.
+
 ### 6.1 Domain-Driven Design (DDD)
 
 - **Rich Domain Model & Encapsulation:** Tüm entity property'leri `private set` / `protected set` olarak korunur. Nesne üretimi `static Create(...)` factory metotlarıyla, durum geçişleri ise yalnızca iş kuralı içeren domain metotlarıyla (`UpdateDraft`, `Submit`, `Approve`, `Reject`, `ReplaceRoles`, `MarkAsRead`, `MarkSent`, `MarkFailed`) yapılır.
@@ -756,5 +759,10 @@ Erişim yetkisi doğrulanan bildirimi soft-delete eder.
 - `CurrencyRates:USD` (`35.0`), `CurrencyRates:EUR` (`38.0`)
 
 ### Birim Testleri (`dotnet test IzometriCase.sln`)
-- **`tests/ExpenseService.UnitTests`:** Value Object kuralları, 5.000 TL altı/üstü sıralı onay iş akışı, CQRS handler yetkilendirme senaryoları, Tenant A/B veri izolasyonu, fiziksel `Remove()` -> Soft Delete dönüşümü ve `Submit()` -> atomik `OutboxMessages` kaydı testleri.
-- **`tests/NotificationService.UnitTests`:** RabbitMQ event handler'ları, senkron HTTP zenginleştirme ve fallback davranışı, `SourceEventId` tabanlı idempotency, multi-tenant izolasyon ve soft delete testleri.
+Toplam **88 birim testi** (happy path + boundary + edge case):
+- **`tests/ExpenseService.UnitTests` (74 test):** Result Pattern ve `ValidationBehavior`, Value Object sınır değerleri (19/20/1001 karakter açıklama, 9/10/501 karakter red nedeni, 0/negatif tutar, e-posta normalizasyonu), 5.000 TL altı/üstü ve USD/EUR dönüşümlü sıralı onay iş akışı, çoklu rol onayı, tüm CQRS handler senaryoları, fail-closed Multi-Tenancy (`TenantId == null` dahil), tenant bazlı e-posta tekilliği, Soft Delete, Outbox atomikliği ve PBKDF2 şifre doğrulama.
+- **`tests/NotificationService.UnitTests` (14 test):** RabbitMQ event handler'ları, senkron HTTP zenginleştirme ve Graceful Degradation fallback, sender hata durumu (`Failed`), `SourceEventId` idempotency, okundu işaretleme idempotency, rol/kullanıcı görünürlük filtreleri, fail-closed multi-tenant izolasyon ve soft delete testleri.
+
+### AI Agent Harness ve Skill Dosyaları
+- `AGENTS.md`: Proje haritası, mimari değişmezler (Multi-Tenancy, Soft Delete, Result Pattern, Outbox, Onion katman kuralları) ve doğrulama komutları.
+- `.agents/skills/`: `architect/SKILL.md`, `tests/SKILL.md`, `vertical-slice/SKILL.md`, `messaging-outbox/SKILL.md`.

@@ -1,5 +1,6 @@
 using BuildingBlocks.Domain.Exceptions;
 using BuildingBlocks.Domain.Primitives;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Domain.Enums;
 using ExpenseService.Domain.Events;
 using ExpenseService.Domain.ValueObjects;
@@ -49,7 +50,7 @@ public sealed class ExpenseRequest : AggregateRoot
         ApprovalStage = ApprovalStage.None;
     }
 
-    public static ExpenseRequest Create(
+    public static Result<ExpenseRequest> TryCreate(
         Guid tenantId,
         Guid requestedByUserId,
         ExpenseCategory category,
@@ -58,14 +59,17 @@ public sealed class ExpenseRequest : AggregateRoot
         ExpenseDescription description,
         Guid? id = null)
     {
+        if (tenantId == Guid.Empty)
+            return Error.Failure("invalid_tenant", "Tenant bilgisi zorunludur.");
+
         if (requestedByUserId == Guid.Empty)
-            throw new DomainException("Talep sahibi kullanıcı bilgisi zorunludur.");
+            return Error.Failure("invalid_requester", "Talep sahibi kullanıcı bilgisi zorunludur.");
 
         if (!Enum.IsDefined(category))
-            throw new DomainException("Geçerli bir harcama kategorisi seçilmelidir.", "invalid_category");
+            return Error.Failure("invalid_category", "Geçerli bir harcama kategorisi seçilmelidir.");
 
         if (amountInTry <= 0)
-            throw new DomainException("TRY karşılığı sıfırdan büyük olmalıdır.");
+            return Error.Failure("invalid_amount_try", "TRY karşılığı sıfırdan büyük olmalıdır.");
 
         return new ExpenseRequest(
             id ?? Guid.NewGuid(),
@@ -77,7 +81,22 @@ public sealed class ExpenseRequest : AggregateRoot
             description);
     }
 
-    public void UpdateDraft(
+    public static ExpenseRequest Create(
+        Guid tenantId,
+        Guid requestedByUserId,
+        ExpenseCategory category,
+        Money money,
+        decimal amountInTry,
+        ExpenseDescription description,
+        Guid? id = null)
+    {
+        var result = TryCreate(tenantId, requestedByUserId, category, money, amountInTry, description, id);
+        return result.IsSuccess
+            ? result.Value
+            : throw new DomainException(result.Error.Message, result.Error.Code);
+    }
+
+    public Result UpdateDraft(
         ExpenseCategory category,
         Money money,
         decimal amountInTry,
@@ -85,27 +104,31 @@ public sealed class ExpenseRequest : AggregateRoot
         Guid actingUserId)
     {
         if (Status != ExpenseStatus.Draft)
-            throw new DomainException("Yalnızca taslak (Draft) durumundaki talepler güncellenebilir.", "invalid_status");
+            return Error.Failure("invalid_status", "Yalnızca taslak (Draft) durumundaki talepler güncellenebilir.");
 
         if (RequestedByUserId != actingUserId)
-            throw new ForbiddenException("Yalnızca kendi harcama taleplerinizi güncelleyebilirsiniz.");
+            return Error.Forbidden("Yalnızca kendi harcama taleplerinizi güncelleyebilirsiniz.");
 
         if (!Enum.IsDefined(category))
-            throw new DomainException("Geçerli bir harcama kategorisi seçilmelidir.", "invalid_category");
+            return Error.Failure("invalid_category", "Geçerli bir harcama kategorisi seçilmelidir.");
+
+        if (amountInTry <= 0)
+            return Error.Failure("invalid_amount_try", "TRY karşılığı sıfırdan büyük olmalıdır.");
 
         Category = category;
         Money = money;
         AmountInTry = decimal.Round(amountInTry, 2, MidpointRounding.AwayFromZero);
         Description = description;
+        return Result.Success();
     }
 
-    public void Submit(Guid actingUserId, string requesterFullName, string requesterEmail, DateTime nowUtc)
+    public Result Submit(Guid actingUserId, string requesterFullName, string requesterEmail, DateTime nowUtc)
     {
         if (Status != ExpenseStatus.Draft)
-            throw new DomainException("Yalnızca taslak (Draft) durumundaki talepler onaya gönderilebilir.", "invalid_status");
+            return Error.Failure("invalid_status", "Yalnızca taslak (Draft) durumundaki talepler onaya gönderilebilir.");
 
         if (RequestedByUserId != actingUserId)
-            throw new ForbiddenException("Yalnızca kendi harcama taleplerinizi onaya gönderebilirsiniz.");
+            return Error.Forbidden("Yalnızca kendi harcama taleplerinizi onaya gönderebilirsiniz.");
 
         Status = ExpenseStatus.Pending;
         ApprovalStage = ApprovalStage.PendingHr;
@@ -123,9 +146,11 @@ public sealed class ExpenseRequest : AggregateRoot
             Money.Currency.ToString(),
             AmountInTry,
             Description.Value));
+
+        return Result.Success();
     }
 
-    public void Approve(
+    public Result Approve(
         Guid actorUserId,
         IReadOnlyCollection<string> actorRoles,
         string requesterFullName,
@@ -133,18 +158,18 @@ public sealed class ExpenseRequest : AggregateRoot
         DateTime nowUtc)
     {
         if (Status != ExpenseStatus.Pending)
-            throw new DomainException("Yalnızca onay bekleyen (Pending) talepler onaylanabilir.", "invalid_status");
+            return Error.Failure("invalid_status", "Yalnızca onay bekleyen (Pending) talepler onaylanabilir.");
 
         var isHr = actorRoles.Contains("HR", StringComparer.OrdinalIgnoreCase);
         var isAdmin = actorRoles.Contains("Admin", StringComparer.OrdinalIgnoreCase);
 
         if (!isHr && !isAdmin)
-            throw new ForbiddenException("Harcama taleplerini yalnızca HR ve Admin onaylayabilir.");
+            return Error.Forbidden("Harcama taleplerini yalnızca HR ve Admin onaylayabilir.");
 
         if (ApprovalStage == ApprovalStage.PendingHr)
         {
             if (!isHr)
-                throw new ForbiddenException(
+                return Error.Forbidden(
                     RequiresAdminApproval
                         ? "5.000 TL üzeri harcamalarda önce HR onayı tamamlanmalıdır."
                         : "5.000 TL ve altı harcamalar yalnızca HR tarafından onaylanabilir.");
@@ -177,13 +202,13 @@ public sealed class ExpenseRequest : AggregateRoot
                 ApprovalStage = ApprovalStage.PendingAdmin;
             }
 
-            return;
+            return Result.Success();
         }
 
         if (ApprovalStage == ApprovalStage.PendingAdmin)
         {
             if (!isAdmin)
-                throw new ForbiddenException("5.000 TL üzeri harcamaların ikinci onay adımı Admin tarafından yapılmalıdır.");
+                return Error.Forbidden("5.000 TL üzeri harcamaların ikinci onay adımı Admin tarafından yapılmalıdır.");
 
             AdminApprovedBy = actorUserId;
             AdminApprovedAt = nowUtc;
@@ -203,13 +228,14 @@ public sealed class ExpenseRequest : AggregateRoot
                 Money.Amount,
                 Money.Currency.ToString(),
                 nowUtc));
-            return;
+
+            return Result.Success();
         }
 
-        throw new DomainException("Harcama talebi onaylanabilir bir aşamada değil.", "invalid_approval_stage");
+        return Error.Failure("invalid_approval_stage", "Harcama talebi onaylanabilir bir aşamada değil.");
     }
 
-    public void Reject(
+    public Result Reject(
         Guid actorUserId,
         IReadOnlyCollection<string> actorRoles,
         RejectionReason reason,
@@ -218,30 +244,30 @@ public sealed class ExpenseRequest : AggregateRoot
         DateTime nowUtc)
     {
         if (Status != ExpenseStatus.Pending)
-            throw new DomainException("Yalnızca onay bekleyen (Pending) talepler reddedilebilir.", "invalid_status");
+            return Error.Failure("invalid_status", "Yalnızca onay bekleyen (Pending) talepler reddedilebilir.");
 
         var isHr = actorRoles.Contains("HR", StringComparer.OrdinalIgnoreCase);
         var isAdmin = actorRoles.Contains("Admin", StringComparer.OrdinalIgnoreCase);
 
         if (!isHr && !isAdmin)
-            throw new ForbiddenException("Harcama taleplerini yalnızca HR ve Admin reddedebilir.");
+            return Error.Forbidden("Harcama taleplerini yalnızca HR ve Admin reddedebilir.");
 
         string actingRole;
         if (ApprovalStage == ApprovalStage.PendingHr)
         {
             if (!isHr)
-                throw new ForbiddenException("HR onay aşamasındaki talepler yalnızca HR tarafından reddedilebilir.");
+                return Error.Forbidden("HR onay aşamasındaki talepler yalnızca HR tarafından reddedilebilir.");
             actingRole = "HR";
         }
         else if (ApprovalStage == ApprovalStage.PendingAdmin)
         {
             if (!isAdmin)
-                throw new ForbiddenException("Admin onay aşamasındaki talepler yalnızca Admin tarafından reddedilebilir.");
+                return Error.Forbidden("Admin onay aşamasındaki talepler yalnızca Admin tarafından reddedilebilir.");
             actingRole = "Admin";
         }
         else
         {
-            throw new DomainException("Harcama talebi reddedilebilir bir aşamada değil.", "invalid_approval_stage");
+            return Error.Failure("invalid_approval_stage", "Harcama talebi reddedilebilir bir aşamada değil.");
         }
 
         Status = ExpenseStatus.Rejected;
@@ -262,16 +288,20 @@ public sealed class ExpenseRequest : AggregateRoot
             actingRole,
             reason.Value,
             nowUtc));
+
+        return Result.Success();
     }
 
-    public void EnsureCanSoftDelete(Guid actingUserId, bool isAdmin)
+    public Result EnsureCanSoftDelete(Guid actingUserId, bool isAdmin)
     {
-        if (isAdmin) return;
+        if (isAdmin) return Result.Success();
 
         if (RequestedByUserId != actingUserId)
-            throw new ForbiddenException("Yalnızca kendi harcama taleplerinizi silebilirsiniz.");
+            return Error.Forbidden("Yalnızca kendi harcama taleplerinizi silebilirsiniz.");
 
         if (Status != ExpenseStatus.Draft)
-            throw new DomainException("Onaya gönderilmiş harcama talepleri yalnızca Admin tarafından silinebilir.");
+            return Error.Failure("invalid_status", "Onaya gönderilmiş harcama talepleri yalnızca Admin tarafından silinebilir.");
+
+        return Result.Success();
     }
 }

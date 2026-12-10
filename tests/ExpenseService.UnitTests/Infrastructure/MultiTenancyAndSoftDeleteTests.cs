@@ -6,8 +6,10 @@ using ExpenseService.Domain.Enums;
 using ExpenseService.Domain.ValueObjects;
 using ExpenseService.Infrastructure.Persistence;
 using ExpenseService.Infrastructure.Persistence.Interceptors;
+using ExpenseService.Infrastructure.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Moq;
 
 namespace ExpenseService.UnitTests.Infrastructure;
@@ -18,6 +20,7 @@ public sealed class MultiTenancyAndSoftDeleteTests
     {
         public Guid? TenantId { get; private set; }
         public void SetTenant(Guid tenantId) => TenantId = tenantId;
+        public void Clear() => TenantId = null;
     }
 
     private static ExpenseDbContext CreateDbContext(
@@ -80,6 +83,48 @@ public sealed class MultiTenancyAndSoftDeleteTests
             var expensesB = await ctxB.ExpenseRequests.ToListAsync();
             expensesB.Should().ContainSingle();
             expensesB[0].TenantId.Should().Be(tenantB);
+        }
+
+        // Fail-closed: when TenantContext is null, zero records should be returned
+        tenantContext.Clear();
+        await using (var ctxNone = CreateDbContext(dbName, tenantContext, userA))
+        {
+            var expensesNone = await ctxNone.ExpenseRequests.ToListAsync();
+            expensesNone.Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task TenantScopedEmail_SameEmailAcrossTenants_ShouldBeIsolatedPerTenant()
+    {
+        var dbName = Guid.NewGuid().ToString();
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var role = Role.Create("Personel", "Personel");
+
+        var tenantContext = new TestTenantContext();
+        tenantContext.SetTenant(tenantA);
+
+        await using (var ctx = CreateDbContext(dbName, tenantContext, Guid.NewGuid()))
+        {
+            ctx.Roles.Add(role);
+            ctx.Users.Add(User.Create(tenantA, "Ortak A", EmailAddress.Create("ortak@izometri.com"), "h1", [role]));
+            ctx.Users.Add(User.Create(tenantB, "Ortak B", EmailAddress.Create("ortak@izometri.com"), "h2", [role]));
+            await ctx.SaveChangesAsync();
+        }
+
+        tenantContext.SetTenant(tenantA);
+        await using (var ctxA = CreateDbContext(dbName, tenantContext, Guid.NewGuid()))
+        {
+            var usersA = await ctxA.Users.ToListAsync();
+            usersA.Should().ContainSingle().Which.FullName.Should().Be("Ortak A");
+        }
+
+        tenantContext.SetTenant(tenantB);
+        await using (var ctxB = CreateDbContext(dbName, tenantContext, Guid.NewGuid()))
+        {
+            var usersB = await ctxB.Users.ToListAsync();
+            usersB.Should().ContainSingle().Which.FullName.Should().Be("Ortak B");
         }
     }
 
@@ -150,5 +195,35 @@ public sealed class MultiTenancyAndSoftDeleteTests
             outbox[0].RoutingKey.Should().Be("expense.created");
             outbox[0].ProcessedOnUtc.Should().BeNull();
         }
+    }
+
+    [Fact]
+    public void CurrencyConverter_ShouldConvertTryUsdEurAndRespectDualApprovalThreshold()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["CurrencyRates:USD"] = "35.0",
+                ["CurrencyRates:EUR"] = "38.0"
+            })
+            .Build();
+
+        var converter = new ConfigurableCurrencyConverter(config);
+
+        converter.ConvertToTry(Money.Create(5_000m, Currency.TRY)).Should().Be(5_000m);
+        converter.ConvertToTry(Money.Create(142m, Currency.USD)).Should().Be(4_970m);
+        converter.ConvertToTry(Money.Create(143m, Currency.USD)).Should().Be(5_005m);
+        converter.ConvertToTry(Money.Create(200m, Currency.EUR)).Should().Be(7_600m);
+    }
+
+    [Fact]
+    public void Pbkdf2PasswordHasher_ShouldVerifyValidAndRejectInvalidOrMalformedHashes()
+    {
+        var hasher = new Pbkdf2PasswordHasher();
+        var hash = hasher.Hash("Password123!");
+
+        hasher.Verify("Password123!", hash).Should().BeTrue();
+        hasher.Verify("WrongPassword!", hash).Should().BeFalse();
+        hasher.Verify("Password123!", "malformed-hash").Should().BeFalse();
     }
 }

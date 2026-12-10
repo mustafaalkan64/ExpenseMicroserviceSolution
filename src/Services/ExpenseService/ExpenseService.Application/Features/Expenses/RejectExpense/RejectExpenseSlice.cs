@@ -1,7 +1,8 @@
 using BuildingBlocks.Application.Abstractions;
+using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
 using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
@@ -14,7 +15,7 @@ using Microsoft.AspNetCore.Routing;
 namespace ExpenseService.Application.Features.Expenses.RejectExpense;
 
 public sealed record RejectExpenseRequest(string Reason);
-public sealed record RejectExpenseCommand(Guid ExpenseId, string Reason) : IRequest<ExpenseResponse>;
+public sealed record RejectExpenseCommand(Guid ExpenseId, string Reason) : IRequest<Result<ExpenseResponse>>;
 
 public sealed class RejectExpenseCommandValidator : AbstractValidator<RejectExpenseCommand>
 {
@@ -35,24 +36,33 @@ public sealed class RejectExpenseCommandHandler(
     IExpenseRepository expenseRepository,
     IUserRepository userRepository,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<RejectExpenseCommand, ExpenseResponse>
+    : IRequestHandler<RejectExpenseCommand, Result<ExpenseResponse>>
 {
-    public async Task<ExpenseResponse> Handle(RejectExpenseCommand request, CancellationToken cancellationToken)
+    public async Task<Result<ExpenseResponse>> Handle(RejectExpenseCommand request, CancellationToken cancellationToken)
     {
-        var actorUserId = currentUserService.UserId ?? throw new UnauthorizedException();
-        var expense = await expenseRepository.GetByIdAsync(request.ExpenseId, cancellationToken)
-                      ?? throw new NotFoundException("ExpenseRequest", request.ExpenseId);
+        if (currentUserService.UserId is not { } actorUserId || actorUserId == Guid.Empty)
+            return Error.Unauthorized();
+
+        var expense = await expenseRepository.GetByIdAsync(request.ExpenseId, cancellationToken);
+        if (expense is null)
+            return Error.NotFound("ExpenseRequest", request.ExpenseId);
+
+        var reasonResult = RejectionReason.TryCreate(request.Reason);
+        if (reasonResult.IsFailure)
+            return reasonResult.Error;
 
         var requester = await userRepository.GetByIdAsync(expense.RequestedByUserId, cancellationToken);
-        var reason = RejectionReason.Create(request.Reason);
 
-        expense.Reject(
+        var rejectResult = expense.Reject(
             actorUserId,
             currentUserService.Roles,
-            reason,
+            reasonResult.Value,
             requester?.FullName ?? "Personel",
             requester?.Email.Value ?? string.Empty,
             dateTimeProvider.UtcNow);
+
+        if (rejectResult.IsFailure)
+            return rejectResult.Error;
 
         expenseRepository.Update(expense);
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -65,10 +75,10 @@ public sealed class RejectExpenseEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/expenses/{id:guid}/reject", async (Guid id, RejectExpenseRequest body, ISender sender, CancellationToken ct) =>
+        app.MapPost("/api/expenses/{id:guid}/reject", async (Guid id, RejectExpenseRequest body, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                var response = await sender.Send(new RejectExpenseCommand(id, body.Reason), ct);
-                return Results.Ok(response);
+                var result = await sender.Send(new RejectExpenseCommand(id, body.Reason), ct);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Expenses")
             .WithName("RejectExpense")

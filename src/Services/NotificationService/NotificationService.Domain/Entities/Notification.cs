@@ -1,5 +1,6 @@
 using BuildingBlocks.Domain.Exceptions;
 using BuildingBlocks.Domain.Primitives;
+using BuildingBlocks.Domain.Results;
 using NotificationService.Domain.Enums;
 
 namespace NotificationService.Domain.Entities;
@@ -109,26 +110,30 @@ public sealed class Notification : AggregateRoot
         FailureReason = reason;
     }
 
-    public void MarkAsRead(Guid actingUserId, IReadOnlyCollection<string> actingRoles, DateTime readAtUtc)
+    public Result MarkAsRead(Guid actingUserId, IReadOnlyCollection<string> actingRoles, DateTime readAtUtc)
     {
-        EnsureCanAccess(actingUserId, actingRoles);
-        if (IsRead) return;
+        var access = EnsureCanAccess(actingUserId, actingRoles);
+        if (access.IsFailure)
+            return access;
+
+        if (IsRead) return Result.Success();
         IsRead = true;
         ReadAt = readAtUtc;
+        return Result.Success();
     }
 
-    public void EnsureCanAccess(Guid actingUserId, IReadOnlyCollection<string> actingRoles)
+    public Result EnsureCanAccess(Guid actingUserId, IReadOnlyCollection<string> actingRoles)
     {
         if (actingRoles.Contains("Admin", StringComparer.OrdinalIgnoreCase))
-            return;
+            return Result.Success();
 
         if (RecipientUserId.HasValue && RecipientUserId.Value == actingUserId)
-            return;
+            return Result.Success();
 
         if (!string.IsNullOrWhiteSpace(RecipientRole) &&
             actingRoles.Contains(RecipientRole, StringComparer.OrdinalIgnoreCase))
-            return;
+            return Result.Success();
 
-        throw new ForbiddenException("Bu bildirime erişim yetkiniz bulunmamaktadır.");
+        return Error.Forbidden("Bu bildirime erişim yetkiniz bulunmamaktadır.");
     }
 }

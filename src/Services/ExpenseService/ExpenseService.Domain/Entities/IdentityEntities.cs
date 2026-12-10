@@ -1,5 +1,6 @@
 using BuildingBlocks.Domain.Exceptions;
 using BuildingBlocks.Domain.Primitives;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Domain.ValueObjects;
 
 namespace ExpenseService.Domain.Entities;
@@ -101,11 +102,11 @@ public sealed class User : AggregateRoot
         return user;
     }
 
-    public void ReplaceRoles(IEnumerable<Role> newRoles, Guid? actingUserId, DateTime nowUtc)
+    public Result ReplaceRoles(IEnumerable<Role> newRoles, Guid? actingUserId, DateTime nowUtc)
     {
         var roleList = newRoles.DistinctBy(r => r.Id).ToList();
         if (roleList.Count == 0)
-            throw new DomainException("Kullanıcı en az bir role sahip olmalıdır.");
+            return Error.Failure("empty_roles", "Kullanıcı en az bir role sahip olmalıdır.");
 
         var newRoleIds = roleList.Select(r => r.Id).ToHashSet();
 
@@ -120,6 +121,8 @@ public sealed class User : AggregateRoot
         {
             _userRoles.Add(UserRole.Create(TenantId, Id, role));
         }
+
+        return Result.Success();
     }
 
     public IReadOnlyList<string> GetActiveRoleNames() =>

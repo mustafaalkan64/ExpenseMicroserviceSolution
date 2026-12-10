@@ -3,6 +3,7 @@ using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Contracts.Events;
 using BuildingBlocks.Domain.Abstractions;
+using BuildingBlocks.Domain.Results;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using NotificationService.Application.Abstractions;
@@ -12,9 +13,9 @@ using NotificationService.Domain.Repositories;
 
 namespace NotificationService.Application.Features.Events.ProcessExpenseEvents;
 
-public sealed record ProcessExpenseCreatedCommand(ExpenseCreatedIntegrationEvent Event) : IRequest<Unit>;
-public sealed record ProcessExpenseApprovedCommand(ExpenseApprovedIntegrationEvent Event) : IRequest<Unit>;
-public sealed record ProcessExpenseRejectedCommand(ExpenseRejectedIntegrationEvent Event) : IRequest<Unit>;
+public sealed record ProcessExpenseCreatedCommand(ExpenseCreatedIntegrationEvent Event) : IRequest<Result>;
+public sealed record ProcessExpenseApprovedCommand(ExpenseApprovedIntegrationEvent Event) : IRequest<Result>;
+public sealed record ProcessExpenseRejectedCommand(ExpenseRejectedIntegrationEvent Event) : IRequest<Result>;
 
 public sealed class ProcessExpenseCreatedCommandHandler(
     ITenantContext tenantContext,
@@ -25,11 +26,11 @@ public sealed class ProcessExpenseCreatedCommandHandler(
     INotificationSender notificationSender,
     IUnitOfWork unitOfWork,
     ILogger<ProcessExpenseCreatedCommandHandler> logger)
-    : IRequestHandler<ProcessExpenseCreatedCommand, Unit>
+    : IRequestHandler<ProcessExpenseCreatedCommand, Result>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public async Task<Unit> Handle(ProcessExpenseCreatedCommand request, CancellationToken cancellationToken)
+    public async Task<Result> Handle(ProcessExpenseCreatedCommand request, CancellationToken cancellationToken)
     {
         var evt = request.Event;
         tenantContext.SetTenant(evt.TenantId);
@@ -38,7 +39,7 @@ public sealed class ProcessExpenseCreatedCommandHandler(
         if (await notificationRepository.ExistsBySourceEventIdAsync(evt.EventId, cancellationToken))
         {
             logger.LogInformation("Duplicate ExpenseCreated event {EventId} skipped.", evt.EventId);
-            return Unit.Value;
+            return Result.Success();
         }
 
         // TR-7: Synchronous HTTP enrichment call to ExpenseService (with Polly resilience)
@@ -70,7 +71,7 @@ public sealed class ProcessExpenseCreatedCommandHandler(
             metadata);
 
         await DispatchAndSaveAsync(notification, notificationSender, notificationRepository, unitOfWork, dateTimeProvider, cancellationToken);
-        return Unit.Value;
+        return Result.Success();
     }
 
     internal static async Task DispatchAndSaveAsync(
@@ -105,11 +106,11 @@ public sealed class ProcessExpenseApprovedCommandHandler(
     INotificationSender notificationSender,
     IUnitOfWork unitOfWork,
     ILogger<ProcessExpenseApprovedCommandHandler> logger)
-    : IRequestHandler<ProcessExpenseApprovedCommand, Unit>
+    : IRequestHandler<ProcessExpenseApprovedCommand, Result>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public async Task<Unit> Handle(ProcessExpenseApprovedCommand request, CancellationToken cancellationToken)
+    public async Task<Result> Handle(ProcessExpenseApprovedCommand request, CancellationToken cancellationToken)
     {
         var evt = request.Event;
         tenantContext.SetTenant(evt.TenantId);
@@ -118,7 +119,7 @@ public sealed class ProcessExpenseApprovedCommandHandler(
         if (await notificationRepository.ExistsBySourceEventIdAsync(evt.EventId, cancellationToken))
         {
             logger.LogInformation("Duplicate ExpenseApproved event {EventId} skipped.", evt.EventId);
-            return Unit.Value;
+            return Result.Success();
         }
 
         var detail = await expenseApiClient.GetExpenseDetailAsync(
@@ -149,7 +150,7 @@ public sealed class ProcessExpenseApprovedCommandHandler(
         await ProcessExpenseCreatedCommandHandler.DispatchAndSaveAsync(
             notification, notificationSender, notificationRepository, unitOfWork, dateTimeProvider, cancellationToken);
 
-        return Unit.Value;
+        return Result.Success();
     }
 }
 
@@ -162,11 +163,11 @@ public sealed class ProcessExpenseRejectedCommandHandler(
     INotificationSender notificationSender,
     IUnitOfWork unitOfWork,
     ILogger<ProcessExpenseRejectedCommandHandler> logger)
-    : IRequestHandler<ProcessExpenseRejectedCommand, Unit>
+    : IRequestHandler<ProcessExpenseRejectedCommand, Result>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public async Task<Unit> Handle(ProcessExpenseRejectedCommand request, CancellationToken cancellationToken)
+    public async Task<Result> Handle(ProcessExpenseRejectedCommand request, CancellationToken cancellationToken)
     {
         var evt = request.Event;
         tenantContext.SetTenant(evt.TenantId);
@@ -175,7 +176,7 @@ public sealed class ProcessExpenseRejectedCommandHandler(
         if (await notificationRepository.ExistsBySourceEventIdAsync(evt.EventId, cancellationToken))
         {
             logger.LogInformation("Duplicate ExpenseRejected event {EventId} skipped.", evt.EventId);
-            return Unit.Value;
+            return Result.Success();
         }
 
         var detail = await expenseApiClient.GetExpenseDetailAsync(
@@ -203,6 +204,6 @@ public sealed class ProcessExpenseRejectedCommandHandler(
         await ProcessExpenseCreatedCommandHandler.DispatchAndSaveAsync(
             notification, notificationSender, notificationRepository, unitOfWork, dateTimeProvider, cancellationToken);
 
-        return Unit.Value;
+        return Result.Success();
     }
 }

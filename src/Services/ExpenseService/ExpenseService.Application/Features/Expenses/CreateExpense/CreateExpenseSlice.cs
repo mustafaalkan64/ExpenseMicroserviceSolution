@@ -1,7 +1,8 @@
 using BuildingBlocks.Application.Abstractions;
+using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
 using ExpenseService.Domain.Entities;
 using ExpenseService.Domain.Enums;
@@ -20,7 +21,7 @@ public sealed record CreateExpenseCommand(
     decimal Amount,
     Currency Currency,
     string Description,
-    bool SaveAsDraft = false) : IRequest<ExpenseResponse>;
+    bool SaveAsDraft = false) : IRequest<Result<ExpenseResponse>>;
 
 public sealed class CreateExpenseCommandValidator : AbstractValidator<CreateExpenseCommand>
 {
@@ -50,34 +51,49 @@ public sealed class CreateExpenseCommandHandler(
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<CreateExpenseCommand, ExpenseResponse>
+    : IRequestHandler<CreateExpenseCommand, Result<ExpenseResponse>>
 {
-    public async Task<ExpenseResponse> Handle(CreateExpenseCommand request, CancellationToken cancellationToken)
+    public async Task<Result<ExpenseResponse>> Handle(CreateExpenseCommand request, CancellationToken cancellationToken)
     {
-        var tenantId = tenantContext.TenantId
-                       ?? throw new UnauthorizedException("Tenant bilgisi bulunamadı.");
-        var userId = currentUserService.UserId
-                     ?? throw new UnauthorizedException("Kullanıcı bilgisi bulunamadı.");
+        if (tenantContext.TenantId is not { } tenantId || tenantId == Guid.Empty)
+            return Error.Unauthorized("Tenant bilgisi bulunamadı.");
 
-        var money = Money.Create(request.Amount, request.Currency);
-        var amountInTry = currencyConverter.ConvertToTry(money);
-        var description = ExpenseDescription.Create(request.Description);
+        if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
+            return Error.Unauthorized("Kullanıcı bilgisi bulunamadı.");
 
-        var expense = ExpenseRequest.Create(
+        var moneyResult = Money.TryCreate(request.Amount, request.Currency);
+        if (moneyResult.IsFailure)
+            return moneyResult.Error;
+
+        var descriptionResult = ExpenseDescription.TryCreate(request.Description);
+        if (descriptionResult.IsFailure)
+            return descriptionResult.Error;
+
+        var amountInTry = currencyConverter.ConvertToTry(moneyResult.Value);
+
+        var expenseResult = ExpenseRequest.TryCreate(
             tenantId,
             userId,
             request.Category,
-            money,
+            moneyResult.Value,
             amountInTry,
-            description);
+            descriptionResult.Value);
+
+        if (expenseResult.IsFailure)
+            return expenseResult.Error;
+
+        var expense = expenseResult.Value;
 
         if (!request.SaveAsDraft)
         {
-            expense.Submit(
+            var submitResult = expense.Submit(
                 userId,
                 currentUserService.FullName ?? "Personel",
                 currentUserService.Email ?? string.Empty,
                 dateTimeProvider.UtcNow);
+
+            if (submitResult.IsFailure)
+                return submitResult.Error;
         }
 
         await expenseRepository.AddAsync(expense, cancellationToken);
@@ -91,10 +107,10 @@ public sealed class CreateExpenseEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/expenses", async (CreateExpenseCommand command, ISender sender, CancellationToken ct) =>
+        app.MapPost("/api/expenses", async (CreateExpenseCommand command, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                var response = await sender.Send(command, ct);
-                return Results.Created($"/api/expenses/{response.Id}", response);
+                var result = await sender.Send(command, ct);
+                return result.ToHttpResult(httpContext, expense => Results.Created($"/api/expenses/{expense.Id}", expense));
             })
             .WithTags("Expenses")
             .WithName("CreateExpense")

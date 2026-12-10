@@ -94,6 +94,20 @@ public sealed class GlobalExceptionMiddleware(RequestDelegate next, ILogger<Glob
                 domainEx.Message,
                 null
             ),
+            BadHttpRequestException badReqEx => (
+                StatusCodes.Status400BadRequest,
+                "Bad Request",
+                badReqEx.InnerException is JsonException
+                    ? "Geçersiz JSON formatı. Lütfen istek gövdesini kontrol ediniz."
+                    : badReqEx.Message,
+                null
+            ),
+            JsonException => (
+                StatusCodes.Status400BadRequest,
+                "Bad Request",
+                "Geçersiz JSON formatı. Lütfen istek gövdesini kontrol ediniz.",
+                null
+            ),
             _ => (
                 StatusCodes.Status500InternalServerError,
                 "Internal Server Error",

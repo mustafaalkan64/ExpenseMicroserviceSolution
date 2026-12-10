@@ -1,7 +1,8 @@
 using BuildingBlocks.Application.Abstractions;
+using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Domain.Entities;
 using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
@@ -17,7 +18,7 @@ public sealed record CreateUserCommand(
     string FullName,
     string Email,
     string Password,
-    IReadOnlyList<string> Roles) : IRequest<UserResponse>;
+    IReadOnlyList<string> Roles) : IRequest<Result<UserResponse>>;
 
 public sealed record UserResponse(
     Guid Id,
@@ -58,21 +59,25 @@ public sealed class CreateUserCommandHandler(
     IRoleRepository roleRepository,
     IPasswordHasher passwordHasher,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<CreateUserCommand, UserResponse>
+    : IRequestHandler<CreateUserCommand, Result<UserResponse>>
 {
-    public async Task<UserResponse> Handle(CreateUserCommand request, CancellationToken cancellationToken)
+    public async Task<Result<UserResponse>> Handle(CreateUserCommand request, CancellationToken cancellationToken)
     {
-        var tenantId = tenantContext.TenantId
-                       ?? throw new UnauthorizedException("Tenant bilgisi bulunamadı.");
+        if (tenantContext.TenantId is not { } tenantId || tenantId == Guid.Empty)
+            return Error.Unauthorized("Tenant bilgisi bulunamadı.");
 
-        var email = EmailAddress.Create(request.Email);
+        var emailResult = EmailAddress.TryCreate(request.Email);
+        if (emailResult.IsFailure)
+            return emailResult.Error;
+
+        var email = emailResult.Value;
         var exists = await userRepository.EmailExistsInTenantAsync(tenantId, email.Value, cancellationToken);
         if (exists)
-            throw new ConflictException($"'{email.Value}' e-posta adresi bu tenant içinde zaten kayıtlı.");
+            return Error.Conflict($"'{email.Value}' e-posta adresi bu tenant içinde zaten kayıtlı.", "email_already_exists");
 
         var roles = await roleRepository.GetByNamesAsync(request.Roles, cancellationToken);
         if (roles.Count == 0)
-            throw new DomainException("Belirtilen roller sistemde bulunamadı.");
+            return Error.Failure("roles_not_found", "Belirtilen roller sistemde bulunamadı.");
 
         var passwordHash = passwordHasher.Hash(request.Password);
         var user = User.Create(tenantId, request.FullName, email, passwordHash, roles);
@@ -95,10 +100,10 @@ public sealed class CreateUserEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/users", async (CreateUserCommand command, ISender sender, CancellationToken ct) =>
+        app.MapPost("/api/users", async (CreateUserCommand command, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                var response = await sender.Send(command, ct);
-                return Results.Created($"/api/users/{response.Id}", response);
+                var result = await sender.Send(command, ct);
+                return result.ToHttpResult(httpContext, user => Results.Created($"/api/users/{user.Id}", user));
             })
             .WithTags("Users")
             .WithName("CreateUser")

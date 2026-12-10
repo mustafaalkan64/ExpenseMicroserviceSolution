@@ -1,7 +1,8 @@
 using BuildingBlocks.Application.Abstractions;
+using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Users.CreateUser;
 using ExpenseService.Domain.Repositories;
 using FluentValidation;
@@ -13,15 +14,15 @@ using Microsoft.AspNetCore.Routing;
 namespace ExpenseService.Application.Features.Users.ManageUsers;
 
 // 1. Get Users Query
-public sealed record GetUsersQuery : IRequest<IReadOnlyList<UserResponse>>;
+public sealed record GetUsersQuery : IRequest<Result<IReadOnlyList<UserResponse>>>;
 
 public sealed class GetUsersQueryHandler(IUserRepository userRepository)
-    : IRequestHandler<GetUsersQuery, IReadOnlyList<UserResponse>>
+    : IRequestHandler<GetUsersQuery, Result<IReadOnlyList<UserResponse>>>
 {
-    public async Task<IReadOnlyList<UserResponse>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
+    public async Task<Result<IReadOnlyList<UserResponse>>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
     {
         var users = await userRepository.GetAllWithRolesAsync(cancellationToken);
-        return users.Select(u => new UserResponse(
+        IReadOnlyList<UserResponse> mapped = users.Select(u => new UserResponse(
             u.Id,
             u.TenantId,
             u.FullName,
@@ -29,12 +30,14 @@ public sealed class GetUsersQueryHandler(IUserRepository userRepository)
             u.IsActive,
             u.GetActiveRoleNames(),
             u.CreatedAt)).ToList();
+
+        return Result.Success(mapped);
     }
 }
 
 // 2. Update User Roles Command
 public sealed record UpdateUserRolesRequest(IReadOnlyList<string> Roles);
-public sealed record UpdateUserRolesCommand(Guid UserId, IReadOnlyList<string> Roles) : IRequest<UserResponse>;
+public sealed record UpdateUserRolesCommand(Guid UserId, IReadOnlyList<string> Roles) : IRequest<Result<UserResponse>>;
 
 public sealed class UpdateUserRolesCommandValidator : AbstractValidator<UpdateUserRolesCommand>
 {
@@ -54,18 +57,22 @@ public sealed class UpdateUserRolesCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<UpdateUserRolesCommand, UserResponse>
+    : IRequestHandler<UpdateUserRolesCommand, Result<UserResponse>>
 {
-    public async Task<UserResponse> Handle(UpdateUserRolesCommand request, CancellationToken cancellationToken)
+    public async Task<Result<UserResponse>> Handle(UpdateUserRolesCommand request, CancellationToken cancellationToken)
     {
-        var user = await userRepository.GetByIdWithRolesAsync(request.UserId, cancellationToken)
-                   ?? throw new NotFoundException("User", request.UserId);
+        var user = await userRepository.GetByIdWithRolesAsync(request.UserId, cancellationToken);
+        if (user is null)
+            return Error.NotFound("User", request.UserId);
 
         var roles = await roleRepository.GetByNamesAsync(request.Roles, cancellationToken);
         if (roles.Count == 0)
-            throw new DomainException("Belirtilen roller bulunamadı.");
+            return Error.Failure("roles_not_found", "Belirtilen roller bulunamadı.");
 
-        user.ReplaceRoles(roles, currentUserService.UserId, dateTimeProvider.UtcNow);
+        var replaceResult = user.ReplaceRoles(roles, currentUserService.UserId, dateTimeProvider.UtcNow);
+        if (replaceResult.IsFailure)
+            return replaceResult.Error;
+
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         return new UserResponse(
@@ -80,26 +87,27 @@ public sealed class UpdateUserRolesCommandHandler(
 }
 
 // 3. Soft Delete User Command
-public sealed record DeleteUserCommand(Guid UserId) : IRequest<Unit>;
+public sealed record DeleteUserCommand(Guid UserId) : IRequest<Result>;
 
 public sealed class DeleteUserCommandHandler(
     IUserRepository userRepository,
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<DeleteUserCommand, Unit>
+    : IRequestHandler<DeleteUserCommand, Result>
 {
-    public async Task<Unit> Handle(DeleteUserCommand request, CancellationToken cancellationToken)
+    public async Task<Result> Handle(DeleteUserCommand request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId == request.UserId)
-            throw new DomainException("Kendi kullanıcı hesabınızı silemezsiniz.");
+            return Error.Failure("cannot_delete_self", "Kendi kullanıcı hesabınızı silemezsiniz.");
 
-        var user = await userRepository.GetByIdAsync(request.UserId, cancellationToken)
-                   ?? throw new NotFoundException("User", request.UserId);
+        var user = await userRepository.GetByIdAsync(request.UserId, cancellationToken);
+        if (user is null)
+            return Error.NotFound("User", request.UserId);
 
         userRepository.SoftDelete(user, currentUserService.UserId, dateTimeProvider.UtcNow);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return Unit.Value;
+        return Result.Success();
     }
 }
 
@@ -107,20 +115,20 @@ public sealed class ManageUsersEndpoints : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/users", async (ISender sender, CancellationToken ct) =>
+        app.MapGet("/api/users", async (ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                var users = await sender.Send(new GetUsersQuery(), ct);
-                return Results.Ok(users);
+                var result = await sender.Send(new GetUsersQuery(), ct);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Users")
             .WithName("GetUsers")
             .RequireAuthorization(AuthorizationPolicies.AdminOnly)
             .Produces<IReadOnlyList<UserResponse>>(StatusCodes.Status200OK);
 
-        app.MapPut("/api/users/{id:guid}/roles", async (Guid id, UpdateUserRolesRequest body, ISender sender, CancellationToken ct) =>
+        app.MapPut("/api/users/{id:guid}/roles", async (Guid id, UpdateUserRolesRequest body, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
                 var result = await sender.Send(new UpdateUserRolesCommand(id, body.Roles), ct);
-                return Results.Ok(result);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Users")
             .WithName("UpdateUserRoles")
@@ -128,10 +136,10 @@ public sealed class ManageUsersEndpoints : IEndpoint
             .Produces<UserResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        app.MapDelete("/api/users/{id:guid}", async (Guid id, ISender sender, CancellationToken ct) =>
+        app.MapDelete("/api/users/{id:guid}", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                await sender.Send(new DeleteUserCommand(id), ct);
-                return Results.NoContent();
+                var result = await sender.Send(new DeleteUserCommand(id), ct);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Users")
             .WithName("DeleteUser")

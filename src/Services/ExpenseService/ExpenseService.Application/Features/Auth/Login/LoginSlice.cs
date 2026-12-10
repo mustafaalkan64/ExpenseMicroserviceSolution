@@ -1,5 +1,6 @@
 using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Application.Extensions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Domain.Repositories;
 using FluentValidation;
 using MediatR;
@@ -9,7 +10,7 @@ using Microsoft.AspNetCore.Routing;
 
 namespace ExpenseService.Application.Features.Auth.Login;
 
-public sealed record LoginCommand(string TenantCode, string Email, string Password) : IRequest<LoginResponse>;
+public sealed record LoginCommand(string TenantCode, string Email, string Password) : IRequest<Result<LoginResponse>>;
 
 public sealed record LoginResponse(
     string AccessToken,
@@ -43,20 +44,23 @@ public sealed class LoginCommandHandler(
     ITenantContext tenantContext,
     IPasswordHasher passwordHasher,
     IJwtTokenGenerator jwtTokenGenerator)
-    : IRequestHandler<LoginCommand, LoginResponse>
+    : IRequestHandler<LoginCommand, Result<LoginResponse>>
 {
-    public async Task<LoginResponse> Handle(LoginCommand request, CancellationToken cancellationToken)
+    private static readonly Error InvalidCredentialsError =
+        Error.Unauthorized("Geçersiz tenant kodu, e-posta veya şifre.", "invalid_credentials");
+
+    public async Task<Result<LoginResponse>> Handle(LoginCommand request, CancellationToken cancellationToken)
     {
         var tenant = await tenantRepository.GetByCodeAsync(request.TenantCode.Trim().ToUpperInvariant(), cancellationToken);
         if (tenant is null || !tenant.IsActive)
-            throw new UnauthorizedException("Geçersiz tenant kodu, e-posta veya şifre.");
+            return InvalidCredentialsError;
 
         tenantContext.SetTenant(tenant.Id);
 
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var user = await userRepository.GetByEmailForTenantAsync(tenant.Id, normalizedEmail, cancellationToken);
         if (user is null || !user.IsActive || !passwordHasher.Verify(request.Password, user.PasswordHash))
-            throw new UnauthorizedException("Geçersiz tenant kodu, e-posta veya şifre.");
+            return InvalidCredentialsError;
 
         var roles = user.GetActiveRoleNames();
         var token = jwtTokenGenerator.GenerateToken(user, tenant, roles);
@@ -76,10 +80,10 @@ public sealed class LoginEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/auth/login", async (LoginCommand command, ISender sender, CancellationToken ct) =>
+        app.MapPost("/api/auth/login", async (LoginCommand command, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                var response = await sender.Send(command, ct);
-                return Results.Ok(response);
+                var result = await sender.Send(command, ct);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Auth")
             .WithName("Login")

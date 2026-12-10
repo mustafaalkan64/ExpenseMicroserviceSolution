@@ -1,8 +1,9 @@
 using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Common;
+using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Domain.Results;
 using FluentValidation;
 using MediatR;
 using Microsoft.AspNetCore.Builder;
@@ -54,7 +55,7 @@ public sealed record GetNotificationsQuery(
     bool? IsRead = null,
     NotificationType? Type = null,
     int PageNumber = PaginationDefaults.DefaultPageNumber,
-    int PageSize = PaginationDefaults.DefaultPageSize) : IRequest<PagedResult<NotificationResponse>>;
+    int PageSize = PaginationDefaults.DefaultPageSize) : IRequest<Result<PagedResult<NotificationResponse>>>;
 
 public sealed class GetNotificationsQueryValidator : AbstractValidator<GetNotificationsQuery>
 {
@@ -68,13 +69,15 @@ public sealed class GetNotificationsQueryValidator : AbstractValidator<GetNotifi
 public sealed class GetNotificationsQueryHandler(
     ICurrentUserService currentUserService,
     INotificationRepository notificationRepository)
-    : IRequestHandler<GetNotificationsQuery, PagedResult<NotificationResponse>>
+    : IRequestHandler<GetNotificationsQuery, Result<PagedResult<NotificationResponse>>>
 {
-    public async Task<PagedResult<NotificationResponse>> Handle(
+    public async Task<Result<PagedResult<NotificationResponse>>> Handle(
         GetNotificationsQuery request,
         CancellationToken cancellationToken)
     {
-        var userId = currentUserService.UserId ?? throw new UnauthorizedException();
+        if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
+            return Error.Unauthorized();
+
         var isAdmin = currentUserService.IsInRole(StaticRoles.Admin);
 
         var filter = new NotificationQueryFilter(
@@ -94,24 +97,30 @@ public sealed class GetNotificationsQueryHandler(
 }
 
 // 2. Mark Notification as Read Command
-public sealed record MarkNotificationReadCommand(Guid NotificationId) : IRequest<NotificationResponse>;
+public sealed record MarkNotificationReadCommand(Guid NotificationId) : IRequest<Result<NotificationResponse>>;
 
 public sealed class MarkNotificationReadCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     INotificationRepository notificationRepository,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<MarkNotificationReadCommand, NotificationResponse>
+    : IRequestHandler<MarkNotificationReadCommand, Result<NotificationResponse>>
 {
-    public async Task<NotificationResponse> Handle(
+    public async Task<Result<NotificationResponse>> Handle(
         MarkNotificationReadCommand request,
         CancellationToken cancellationToken)
     {
-        var userId = currentUserService.UserId ?? throw new UnauthorizedException();
-        var notification = await notificationRepository.GetByIdAsync(request.NotificationId, cancellationToken)
-                           ?? throw new NotFoundException("Notification", request.NotificationId);
+        if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
+            return Error.Unauthorized();
 
-        notification.MarkAsRead(userId, currentUserService.Roles, dateTimeProvider.UtcNow);
+        var notification = await notificationRepository.GetByIdAsync(request.NotificationId, cancellationToken);
+        if (notification is null)
+            return Error.NotFound("Notification", request.NotificationId);
+
+        var readResult = notification.MarkAsRead(userId, currentUserService.Roles, dateTimeProvider.UtcNow);
+        if (readResult.IsFailure)
+            return readResult.Error;
+
         notificationRepository.Update(notification);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -120,26 +129,32 @@ public sealed class MarkNotificationReadCommandHandler(
 }
 
 // 3. Soft Delete Notification Command
-public sealed record DeleteNotificationCommand(Guid NotificationId) : IRequest<Unit>;
+public sealed record DeleteNotificationCommand(Guid NotificationId) : IRequest<Result>;
 
 public sealed class DeleteNotificationCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     INotificationRepository notificationRepository,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<DeleteNotificationCommand, Unit>
+    : IRequestHandler<DeleteNotificationCommand, Result>
 {
-    public async Task<Unit> Handle(DeleteNotificationCommand request, CancellationToken cancellationToken)
+    public async Task<Result> Handle(DeleteNotificationCommand request, CancellationToken cancellationToken)
     {
-        var userId = currentUserService.UserId ?? throw new UnauthorizedException();
-        var notification = await notificationRepository.GetByIdAsync(request.NotificationId, cancellationToken)
-                           ?? throw new NotFoundException("Notification", request.NotificationId);
+        if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
+            return Error.Unauthorized();
 
-        notification.EnsureCanAccess(userId, currentUserService.Roles);
+        var notification = await notificationRepository.GetByIdAsync(request.NotificationId, cancellationToken);
+        if (notification is null)
+            return Error.NotFound("Notification", request.NotificationId);
+
+        var accessResult = notification.EnsureCanAccess(userId, currentUserService.Roles);
+        if (accessResult.IsFailure)
+            return accessResult;
+
         notificationRepository.SoftDelete(notification, userId, dateTimeProvider.UtcNow);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return Unit.Value;
+        return Result.Success();
     }
 }
 
@@ -153,6 +168,7 @@ public sealed class NotificationEndpoints : IEndpoint
                 int? pageNumber,
                 int? pageSize,
                 ISender sender,
+                HttpContext httpContext,
                 CancellationToken ct) =>
             {
                 var query = new GetNotificationsQuery(
@@ -162,17 +178,18 @@ public sealed class NotificationEndpoints : IEndpoint
                     pageSize ?? PaginationDefaults.DefaultPageSize);
 
                 var result = await sender.Send(query, ct);
-                return Results.Ok(result);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Notifications")
             .WithName("GetNotifications")
             .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
-            .Produces<PagedResult<NotificationResponse>>(StatusCodes.Status200OK);
+            .Produces<PagedResult<NotificationResponse>>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
 
-        app.MapPatch("/api/notifications/{id:guid}/read", async (Guid id, ISender sender, CancellationToken ct) =>
+        app.MapPatch("/api/notifications/{id:guid}/read", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
                 var result = await sender.Send(new MarkNotificationReadCommand(id), ct);
-                return Results.Ok(result);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Notifications")
             .WithName("MarkNotificationRead")
@@ -181,10 +198,10 @@ public sealed class NotificationEndpoints : IEndpoint
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        app.MapDelete("/api/notifications/{id:guid}", async (Guid id, ISender sender, CancellationToken ct) =>
+        app.MapDelete("/api/notifications/{id:guid}", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                await sender.Send(new DeleteNotificationCommand(id), ct);
-                return Results.NoContent();
+                var result = await sender.Send(new DeleteNotificationCommand(id), ct);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Notifications")
             .WithName("DeleteNotification")

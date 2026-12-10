@@ -1,7 +1,8 @@
 using BuildingBlocks.Application.Abstractions;
+using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
 using ExpenseService.Domain.Repositories;
 using MediatR;
@@ -11,26 +12,32 @@ using Microsoft.AspNetCore.Routing;
 
 namespace ExpenseService.Application.Features.Expenses.SubmitExpense;
 
-public sealed record SubmitExpenseCommand(Guid ExpenseId) : IRequest<ExpenseResponse>;
+public sealed record SubmitExpenseCommand(Guid ExpenseId) : IRequest<Result<ExpenseResponse>>;
 
 public sealed class SubmitExpenseCommandHandler(
     ICurrentUserService currentUserService,
     IDateTimeProvider dateTimeProvider,
     IExpenseRepository expenseRepository,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<SubmitExpenseCommand, ExpenseResponse>
+    : IRequestHandler<SubmitExpenseCommand, Result<ExpenseResponse>>
 {
-    public async Task<ExpenseResponse> Handle(SubmitExpenseCommand request, CancellationToken cancellationToken)
+    public async Task<Result<ExpenseResponse>> Handle(SubmitExpenseCommand request, CancellationToken cancellationToken)
     {
-        var userId = currentUserService.UserId ?? throw new UnauthorizedException();
-        var expense = await expenseRepository.GetByIdAsync(request.ExpenseId, cancellationToken)
-                      ?? throw new NotFoundException("ExpenseRequest", request.ExpenseId);
+        if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
+            return Error.Unauthorized();
 
-        expense.Submit(
+        var expense = await expenseRepository.GetByIdAsync(request.ExpenseId, cancellationToken);
+        if (expense is null)
+            return Error.NotFound("ExpenseRequest", request.ExpenseId);
+
+        var submitResult = expense.Submit(
             userId,
             currentUserService.FullName ?? "Personel",
             currentUserService.Email ?? string.Empty,
             dateTimeProvider.UtcNow);
+
+        if (submitResult.IsFailure)
+            return submitResult.Error;
 
         expenseRepository.Update(expense);
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -43,16 +50,17 @@ public sealed class SubmitExpenseEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/expenses/{id:guid}/submit", async (Guid id, ISender sender, CancellationToken ct) =>
+        app.MapPost("/api/expenses/{id:guid}/submit", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                var response = await sender.Send(new SubmitExpenseCommand(id), ct);
-                return Results.Ok(response);
+                var result = await sender.Send(new SubmitExpenseCommand(id), ct);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Expenses")
             .WithName("SubmitExpense")
             .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
             .Produces<ExpenseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

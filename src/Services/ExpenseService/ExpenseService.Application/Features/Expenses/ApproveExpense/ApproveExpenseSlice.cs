@@ -1,7 +1,8 @@
 using BuildingBlocks.Application.Abstractions;
+using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
 using ExpenseService.Domain.Repositories;
 using MediatR;
@@ -11,7 +12,7 @@ using Microsoft.AspNetCore.Routing;
 
 namespace ExpenseService.Application.Features.Expenses.ApproveExpense;
 
-public sealed record ApproveExpenseCommand(Guid ExpenseId) : IRequest<ExpenseResponse>;
+public sealed record ApproveExpenseCommand(Guid ExpenseId) : IRequest<Result<ExpenseResponse>>;
 
 public sealed class ApproveExpenseCommandHandler(
     ICurrentUserService currentUserService,
@@ -19,22 +20,28 @@ public sealed class ApproveExpenseCommandHandler(
     IExpenseRepository expenseRepository,
     IUserRepository userRepository,
     IUnitOfWork unitOfWork)
-    : IRequestHandler<ApproveExpenseCommand, ExpenseResponse>
+    : IRequestHandler<ApproveExpenseCommand, Result<ExpenseResponse>>
 {
-    public async Task<ExpenseResponse> Handle(ApproveExpenseCommand request, CancellationToken cancellationToken)
+    public async Task<Result<ExpenseResponse>> Handle(ApproveExpenseCommand request, CancellationToken cancellationToken)
     {
-        var actorUserId = currentUserService.UserId ?? throw new UnauthorizedException();
-        var expense = await expenseRepository.GetByIdAsync(request.ExpenseId, cancellationToken)
-                      ?? throw new NotFoundException("ExpenseRequest", request.ExpenseId);
+        if (currentUserService.UserId is not { } actorUserId || actorUserId == Guid.Empty)
+            return Error.Unauthorized();
+
+        var expense = await expenseRepository.GetByIdAsync(request.ExpenseId, cancellationToken);
+        if (expense is null)
+            return Error.NotFound("ExpenseRequest", request.ExpenseId);
 
         var requester = await userRepository.GetByIdAsync(expense.RequestedByUserId, cancellationToken);
 
-        expense.Approve(
+        var approveResult = expense.Approve(
             actorUserId,
             currentUserService.Roles,
             requester?.FullName ?? "Personel",
             requester?.Email.Value ?? string.Empty,
             dateTimeProvider.UtcNow);
+
+        if (approveResult.IsFailure)
+            return approveResult.Error;
 
         expenseRepository.Update(expense);
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -47,10 +54,10 @@ public sealed class ApproveExpenseEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/expenses/{id:guid}/approve", async (Guid id, ISender sender, CancellationToken ct) =>
+        app.MapPost("/api/expenses/{id:guid}/approve", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
             {
-                var response = await sender.Send(new ApproveExpenseCommand(id), ct);
-                return Results.Ok(response);
+                var result = await sender.Send(new ApproveExpenseCommand(id), ct);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Expenses")
             .WithName("ApproveExpense")

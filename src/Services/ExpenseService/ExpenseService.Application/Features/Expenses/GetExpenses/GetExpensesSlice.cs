@@ -1,7 +1,8 @@
 using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Common;
+using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
-using BuildingBlocks.Domain.Exceptions;
+using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
 using ExpenseService.Domain.Enums;
 using ExpenseService.Domain.Repositories;
@@ -19,7 +20,7 @@ public sealed record GetExpensesQuery(
     DateTime? FromDate = null,
     DateTime? ToDate = null,
     int PageNumber = PaginationDefaults.DefaultPageNumber,
-    int PageSize = PaginationDefaults.DefaultPageSize) : IRequest<PagedResult<ExpenseResponse>>;
+    int PageSize = PaginationDefaults.DefaultPageSize) : IRequest<Result<PagedResult<ExpenseResponse>>>;
 
 public sealed class GetExpensesQueryValidator : AbstractValidator<GetExpensesQuery>
 {
@@ -37,11 +38,12 @@ public sealed class GetExpensesQueryValidator : AbstractValidator<GetExpensesQue
 public sealed class GetExpensesQueryHandler(
     ICurrentUserService currentUserService,
     IExpenseRepository expenseRepository)
-    : IRequestHandler<GetExpensesQuery, PagedResult<ExpenseResponse>>
+    : IRequestHandler<GetExpensesQuery, Result<PagedResult<ExpenseResponse>>>
 {
-    public async Task<PagedResult<ExpenseResponse>> Handle(GetExpensesQuery request, CancellationToken cancellationToken)
+    public async Task<Result<PagedResult<ExpenseResponse>>> Handle(GetExpensesQuery request, CancellationToken cancellationToken)
     {
-        var userId = currentUserService.UserId ?? throw new UnauthorizedException();
+        if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
+            return Error.Unauthorized();
 
         // BR-6: Personnel only sees own requests; HR and Admin see all requests within their tenant.
         var canSeeAllInTenant = currentUserService.IsInRole(StaticRoles.HR) ||
@@ -75,6 +77,7 @@ public sealed class GetExpensesEndpoint : IEndpoint
                 int? pageNumber,
                 int? pageSize,
                 ISender sender,
+                HttpContext httpContext,
                 CancellationToken ct) =>
             {
                 var query = new GetExpensesQuery(
@@ -86,11 +89,12 @@ public sealed class GetExpensesEndpoint : IEndpoint
                     pageSize ?? PaginationDefaults.DefaultPageSize);
 
                 var result = await sender.Send(query, ct);
-                return Results.Ok(result);
+                return result.ToHttpResult(httpContext);
             })
             .WithTags("Expenses")
             .WithName("GetExpenses")
             .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
-            .Produces<PagedResult<ExpenseResponse>>(StatusCodes.Status200OK);
+            .Produces<PagedResult<ExpenseResponse>>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
     }
 }
