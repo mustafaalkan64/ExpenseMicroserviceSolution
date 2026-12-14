@@ -1,14 +1,10 @@
 using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Users.CreateUser;
 using ExpenseService.Domain.Repositories;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Users.ManageUsers;
@@ -45,7 +41,6 @@ public sealed class GetUsersQueryHandler(
 }
 
 // 2. Update User Roles Command (Keycloak-backed, tenant-scoped)
-public sealed record UpdateUserRolesRequest(IReadOnlyList<string> Roles);
 public sealed record UpdateUserRolesCommand(Guid UserId, IReadOnlyList<string> Roles) : IRequest<Result<UserResponse>>;
 
 public sealed class UpdateUserRolesCommandValidator : AbstractValidator<UpdateUserRolesCommand>
@@ -124,43 +119,5 @@ public sealed class DeleteUserCommandHandler(
         }
 
         return result;
-    }
-}
-
-public sealed class ManageUsersEndpoints : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapGet("/api/users", async (ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(new GetUsersQuery(), ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Users")
-            .WithName("GetUsers")
-            .RequireAuthorization(AuthorizationPolicies.AdminOnly)
-            .Produces<IReadOnlyList<UserResponse>>(StatusCodes.Status200OK);
-
-        app.MapPut("/api/users/{id:guid}/roles", async (Guid id, UpdateUserRolesRequest body, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(new UpdateUserRolesCommand(id, body.Roles), ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Users")
-            .WithName("UpdateUserRoles")
-            .RequireAuthorization(AuthorizationPolicies.AdminOnly)
-            .Produces<UserResponse>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        app.MapDelete("/api/users/{id:guid}", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(new DeleteUserCommand(id), ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Users")
-            .WithName("DeleteUser")
-            .RequireAuthorization(AuthorizationPolicies.AdminOnly)
-            .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

@@ -6,6 +6,7 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ExpenseService.Application\ExpenseService.Application.csproj" />
     <ProjectReference Include="..\ExpenseService.Infrastructure\ExpenseService.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

@@ -1,12 +1,7 @@
-using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Domain.Repositories;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Auth.Login;
@@ -99,23 +94,5 @@ public sealed class LoginCommandHandler(
             identity.Roles,
             identity.RefreshToken,
             identity.ExpiresIn);
-    }
-}
-
-public sealed class LoginEndpoint : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/auth/login", async (LoginCommand command, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(command, ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Auth")
-            .WithName("Login")
-            .AllowAnonymous()
-            .Produces<LoginResponse>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized);
     }
 }

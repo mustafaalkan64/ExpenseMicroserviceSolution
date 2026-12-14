@@ -1,6 +1,5 @@
 using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Common;
-using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
@@ -8,9 +7,6 @@ using ExpenseService.Domain.Enums;
 using ExpenseService.Domain.Repositories;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.GetExpenses;
@@ -70,39 +66,5 @@ public sealed class GetExpensesQueryHandler(
             request.PageNumber, request.PageSize, mapped.Count, totalCount);
 
         return new PagedResult<ExpenseResponse>(mapped, request.PageNumber, request.PageSize, totalCount);
-    }
-}
-
-public sealed class GetExpensesEndpoint : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapGet("/api/expenses", async (
-                ExpenseStatus? status,
-                ExpenseCategory? category,
-                DateTime? fromDate,
-                DateTime? toDate,
-                int? pageNumber,
-                int? pageSize,
-                ISender sender,
-                HttpContext httpContext,
-                CancellationToken ct) =>
-            {
-                var query = new GetExpensesQuery(
-                    status,
-                    category,
-                    fromDate,
-                    toDate,
-                    pageNumber ?? PaginationDefaults.DefaultPageNumber,
-                    pageSize ?? PaginationDefaults.DefaultPageSize);
-
-                var result = await sender.Send(query, ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Expenses")
-            .WithName("GetExpenses")
-            .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
-            .Produces<PagedResult<ExpenseResponse>>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status400BadRequest);
     }
 }

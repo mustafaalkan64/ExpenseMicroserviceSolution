@@ -1,14 +1,10 @@
 using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Common;
-using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
 using BuildingBlocks.Domain.Results;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using NotificationService.Domain.Entities;
 using NotificationService.Domain.Enums;
@@ -174,59 +170,5 @@ public sealed class DeleteNotificationCommandHandler(
             notification.Id, userId, notification.Type);
 
         return Result.Success();
-    }
-}
-
-public sealed class NotificationEndpoints : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapGet("/api/notifications", async (
-                bool? isRead,
-                NotificationType? type,
-                int? pageNumber,
-                int? pageSize,
-                ISender sender,
-                HttpContext httpContext,
-                CancellationToken ct) =>
-            {
-                var query = new GetNotificationsQuery(
-                    isRead,
-                    type,
-                    pageNumber ?? PaginationDefaults.DefaultPageNumber,
-                    pageSize ?? PaginationDefaults.DefaultPageSize);
-
-                var result = await sender.Send(query, ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Notifications")
-            .WithName("GetNotifications")
-            .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
-            .Produces<PagedResult<NotificationResponse>>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status400BadRequest);
-
-        app.MapPatch("/api/notifications/{id:guid}/read", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(new MarkNotificationReadCommand(id), ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Notifications")
-            .WithName("MarkNotificationRead")
-            .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
-            .Produces<NotificationResponse>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        app.MapDelete("/api/notifications/{id:guid}", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(new DeleteNotificationCommand(id), ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Notifications")
-            .WithName("DeleteNotification")
-            .RequireAuthorization(AuthorizationPolicies.AuthenticatedUser)
-            .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

@@ -209,9 +209,9 @@ Bağımlılık yönü her zaman dış katmandan iç katmana (`Domain`) doğrudur
 ```mermaid
 flowchart TB
     subgraph Service["Mikroservis Katmanlari - ExpenseService & NotificationService"]
-        Api["*.Api - Thin Host\nProgram.cs | appsettings | Dockerfile"]
+        Api["*.Api - Presentation & Host\nProgram.cs | Endpoints/* | appsettings | Dockerfile"]
         Inf["*.Infrastructure\nDbContext | EF Config | Repositories | Migrations\nOutbox | RabbitMQ | Keycloak | Polly HTTP"]
-        App["*.Application\nVertical Slices | MediatR Handlers\nFluentValidation | Minimal API Endpoints"]
+        App["*.Application\nVertical Slices | Commands & Queries\nMediatR Handlers | FluentValidation"]
         Dom["*.Domain\nAggregates | ValueObjects | Enums\nDomain Events | Repository Contracts"]
     end
 
@@ -251,14 +251,14 @@ ExpenseMicroserviceSolution/
 │   └── Services/
 │       ├── ExpenseService/
 │       │   ├── ExpenseService.Domain/        # Tenant, ExpenseRequest, Money, EmailAddress, ExpenseDescription, RejectionReason, Events
-│       │   ├── ExpenseService.Application/   # Features/{Auth, Users, Expenses}/* (Vertical Slices)
+│       │   ├── ExpenseService.Application/   # Features/{Auth, Users, Expenses}/* (CQRS Commands, Queries, Validators, Handlers)
 │       │   ├── ExpenseService.Infrastructure/# ExpenseDbContext, Migrations, Repositories, Outbox, Keycloak+Polly, Seed
-│       │   └── ExpenseService.Api/           # Thin Host Program.cs, Serilog+Seq, Swagger OAuth2/Bearer, Dockerfile
+│       │   └── ExpenseService.Api/           # Program.cs, Endpoints/{Auth,User,Expense,InternalExpense}Endpoints.cs, Swagger, Dockerfile
 │       └── NotificationService/
 │           ├── NotificationService.Domain/         # Notification Aggregate, Enums, INotificationRepository
 │           ├── NotificationService.Application/    # Features/Events/ProcessExpenseEvents, Features/Notifications/ManageNotifications
 │           ├── NotificationService.Infrastructure/ # NotificationDbContext, Migrations, RabbitMQ Exponential Retry/DLQ, ExpenseApiClient
-│           └── NotificationService.Api/            # Thin Host Program.cs, Serilog+Seq, Swagger OAuth2/Bearer, Dockerfile
+│           └── NotificationService.Api/            # Program.cs, Endpoints/NotificationEndpoints.cs, Swagger, Dockerfile
 └── tests/
     ├── ExpenseService.UnitTests/             # 83 birim testi (Domain, Result, Handlers, Multi-Tenancy, Soft Delete, Outbox, OIDC, Logging)
     ├── NotificationService.UnitTests/        # 27 birim testi (Event Handlers, Idempotency, Fallback, Exponential Retry/DLQ, Isolation)
@@ -272,7 +272,7 @@ ExpenseMicroserviceSolution/
 
 ### 5.1 CQRS, MediatR Pipeline ve Result Pattern
 
-Her özellik `Features/<Modül>/<Özellik>/` altında tek bir **Vertical Slice** olarak düzenlenir (`Command/Query` + `Validator` + `Handler` + `IEndpoint`). Beklenen iş/validasyon hataları için exception fırlatılmaz; tüm handler'lar `Result` / `Result<T>` döner ve `result.ToHttpResult(httpContext, ...)` ile standart **RFC 7807 `ProblemDetails`** yanıtına çevrilir.
+Her özellik `*.Application/Features/<Modül>/<Özellik>/` altında **CQRS** dilimi (`Command/Query` + `Validator` + `Handler`), HTTP uç noktaları ise `*.Api/Endpoints/` altında (`IEndpoint`) düzenlenir. Beklenen iş/validasyon hataları için exception fırlatılmaz; tüm handler'lar `Result` / `Result<T>` döner ve `result.ToHttpResult(httpContext, ...)` ile standart **RFC 7807 `ProblemDetails`** yanıtına çevrilir.
 
 ```mermaid
 flowchart LR

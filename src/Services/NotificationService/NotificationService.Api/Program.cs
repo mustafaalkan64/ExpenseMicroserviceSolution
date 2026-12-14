@@ -29,6 +29,7 @@ builder.Services.AddSwaggerWithJwt(
 
 builder.Services.AddNotificationApplication();
 builder.Services.AddNotificationInfrastructure(builder.Configuration);
+builder.Services.AddEndpointsFromAssembly(typeof(Program).Assembly);
 
 var app = builder.Build();
 

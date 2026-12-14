@@ -1,6 +1,4 @@
 using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Application.Extensions;
-using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
@@ -10,9 +8,6 @@ using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.CreateExpense;
@@ -113,23 +108,5 @@ public sealed class CreateExpenseCommandHandler(
             expense.AmountInTry, expense.Status, expense.ApprovalStage, expense.RequiresAdminApproval);
 
         return ExpenseResponse.FromEntity(expense);
-    }
-}
-
-public sealed class CreateExpenseEndpoint : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/expenses", async (CreateExpenseCommand command, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(command, ct);
-                return result.ToHttpResult(httpContext, expense => Results.Created($"/api/expenses/{expense.Id}", expense));
-            })
-            .WithTags("Expenses")
-            .WithName("CreateExpense")
-            .RequireAuthorization(AuthorizationPolicies.PersonelOrAdmin)
-            .Produces<ExpenseResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status403Forbidden);
     }
 }

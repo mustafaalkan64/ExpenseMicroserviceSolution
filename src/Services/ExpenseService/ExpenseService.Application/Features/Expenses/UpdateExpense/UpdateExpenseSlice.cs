@@ -1,6 +1,4 @@
 using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Application.Extensions;
-using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
@@ -9,18 +7,9 @@ using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.UpdateExpense;
-
-public sealed record UpdateExpenseRequest(
-    ExpenseCategory Category,
-    decimal Amount,
-    Currency Currency,
-    string Description);
 
 public sealed record UpdateExpenseCommand(
     Guid ExpenseId,
@@ -90,25 +79,5 @@ public sealed class UpdateExpenseCommandHandler(
             expense.Id, userId, expense.Category, expense.Money.Amount, expense.Money.Currency, expense.AmountInTry);
 
         return ExpenseResponse.FromEntity(expense);
-    }
-}
-
-public sealed class UpdateExpenseEndpoint : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapPut("/api/expenses/{id:guid}", async (Guid id, UpdateExpenseRequest body, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var command = new UpdateExpenseCommand(id, body.Category, body.Amount, body.Currency, body.Description);
-                var result = await sender.Send(command, ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Expenses")
-            .WithName("UpdateDraftExpense")
-            .RequireAuthorization(AuthorizationPolicies.PersonelOrAdmin)
-            .Produces<ExpenseResponse>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

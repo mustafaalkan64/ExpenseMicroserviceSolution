@@ -1,13 +1,9 @@
 using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Domain.Repositories;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.DeleteExpense;
@@ -45,24 +41,5 @@ public sealed class DeleteExpenseCommandHandler(
             expense.Id, userId, isAdmin, expense.Status);
 
         return Result.Success();
-    }
-}
-
-public sealed class DeleteExpenseEndpoint : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapDelete("/api/expenses/{id:guid}", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(new DeleteExpenseCommand(id), ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Expenses")
-            .WithName("DeleteExpense")
-            .RequireAuthorization(AuthorizationPolicies.PersonelOrAdmin)
-            .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

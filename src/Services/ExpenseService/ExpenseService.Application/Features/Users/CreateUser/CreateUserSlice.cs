@@ -1,14 +1,10 @@
 using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Users.CreateUser;
@@ -101,23 +97,5 @@ public sealed class CreateUserCommandHandler(
             created.Id, created.Email, tenant.Code, tenant.Id, created.Roles);
 
         return UserResponse.FromIdentity(created);
-    }
-}
-
-public sealed class CreateUserEndpoint : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/users", async (CreateUserCommand command, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(command, ct);
-                return result.ToHttpResult(httpContext, user => Results.Created($"/api/users/{user.Id}", user));
-            })
-            .WithTags("Users")
-            .WithName("CreateUser")
-            .RequireAuthorization(AuthorizationPolicies.AdminOnly)
-            .Produces<UserResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status409Conflict);
     }
 }

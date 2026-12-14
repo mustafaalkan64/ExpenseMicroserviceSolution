@@ -1,14 +1,9 @@
 using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Application.Extensions;
-using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
 using ExpenseService.Domain.Repositories;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.ApproveExpense;
@@ -52,24 +47,5 @@ public sealed class ApproveExpenseCommandHandler(
             expense.Id, actorUserId, currentUserService.Roles, previousStage, expense.Status, expense.ApprovalStage, expense.AmountInTry);
 
         return ExpenseResponse.FromEntity(expense);
-    }
-}
-
-public sealed class ApproveExpenseEndpoint : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/expenses/{id:guid}/approve", async (Guid id, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(new ApproveExpenseCommand(id), ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Expenses")
-            .WithName("ApproveExpense")
-            .RequireAuthorization(AuthorizationPolicies.HrOrAdmin)
-            .Produces<ExpenseResponse>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

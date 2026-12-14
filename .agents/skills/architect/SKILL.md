@@ -22,9 +22,9 @@ Use this skill to preserve Clean Architecture, DDD richness, fail-closed Multi-T
 ```
 
 - **Domain (`*.Domain`)**: Aggregates, Entities, Value Objects, Enums, Domain Events, Repository interfaces. Zero EF Core, ASP.NET, or RabbitMQ references.
-- **Application (`*.Application`)**: Vertical Slices (`Features/<Module>/<Feature>/*Slice.cs`), MediatR Commands/Queries, FluentValidation validators, Minimal API `IEndpoint` classes.
+- **Application (`*.Application`)**: Vertical Slices (`Features/<Module>/<Feature>/*Slice.cs`), MediatR Commands/Queries, FluentValidation validators, and Handlers (no HTTP/Minimal API endpoint classes).
 - **Infrastructure (`*.Infrastructure`)**: `DbContext`, `IEntityTypeConfiguration<T>`, Repository implementations, Interceptors, RabbitMQ Publisher/Consumer, Polly HTTP clients, Seeders, Migrations.
-- **Api (`*.Api`)**: Thin host (`Program.cs`, `appsettings.json`, `Dockerfile`). Only DI registration, middleware ordering, `/health`, `app.MapEndpoints()`, and startup migration/seeding.
+- **Api (`*.Api`)**: Thin HTTP presentation host (`Program.cs`, `Endpoints/*Endpoints.cs`, `appsettings.json`, `Dockerfile`). DI registration (`AddEndpointsFromAssembly`), Minimal API `IEndpoint` mappings, middleware ordering, `/health`, `app.MapEndpoints()`, and startup migration/seeding.
 
 ## 2. DDD & Result Pattern Design Rules
 

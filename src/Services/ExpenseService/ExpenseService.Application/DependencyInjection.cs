@@ -1,5 +1,4 @@
 using BuildingBlocks.Application.Behaviors;
-using BuildingBlocks.Application.Extensions;
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +15,6 @@ public static class DependencyInjection
         services.AddValidatorsFromAssembly(assembly);
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
-        services.AddEndpointsFromAssembly(assembly);
 
         return services;
     }

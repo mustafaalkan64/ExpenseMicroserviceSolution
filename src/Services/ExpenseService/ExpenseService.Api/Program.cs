@@ -30,6 +30,7 @@ builder.Services.AddSwaggerWithJwt(
 
 builder.Services.AddExpenseApplication();
 builder.Services.AddExpenseInfrastructure(builder.Configuration);
+builder.Services.AddEndpointsFromAssembly(typeof(Program).Assembly);
 
 var app = builder.Build();
 

@@ -1,6 +1,4 @@
 using BuildingBlocks.Application.Abstractions;
-using BuildingBlocks.Application.Extensions;
-using BuildingBlocks.Application.Security;
 using BuildingBlocks.Domain.Abstractions;
 using BuildingBlocks.Domain.Results;
 using ExpenseService.Application.Features.Expenses.Common;
@@ -8,14 +6,10 @@ using ExpenseService.Domain.Repositories;
 using ExpenseService.Domain.ValueObjects;
 using FluentValidation;
 using MediatR;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseService.Application.Features.Expenses.RejectExpense;
 
-public sealed record RejectExpenseRequest(string Reason);
 public sealed record RejectExpenseCommand(Guid ExpenseId, string Reason) : IRequest<Result<ExpenseResponse>>;
 
 public sealed class RejectExpenseCommandValidator : AbstractValidator<RejectExpenseCommand>
@@ -73,24 +67,5 @@ public sealed class RejectExpenseCommandHandler(
             expense.Id, actorUserId, currentUserService.Roles, previousStage, reasonResult.Value.Value);
 
         return ExpenseResponse.FromEntity(expense);
-    }
-}
-
-public sealed class RejectExpenseEndpoint : IEndpoint
-{
-    public void MapEndpoint(IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/expenses/{id:guid}/reject", async (Guid id, RejectExpenseRequest body, ISender sender, HttpContext httpContext, CancellationToken ct) =>
-            {
-                var result = await sender.Send(new RejectExpenseCommand(id, body.Reason), ct);
-                return result.ToHttpResult(httpContext);
-            })
-            .WithTags("Expenses")
-            .WithName("RejectExpense")
-            .RequireAuthorization(AuthorizationPolicies.HrOrAdmin)
-            .Produces<ExpenseResponse>(StatusCodes.Status200OK)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

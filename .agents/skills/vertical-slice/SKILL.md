@@ -9,18 +9,22 @@ description: >-
 
 # Vertical Slice Skill — ExpenseMicroserviceSolution
 
-Follow this procedure whenever adding or modifying an endpoint in `ExpenseService.Application/Features/` or `NotificationService.Application/Features/`.
+Follow this procedure whenever adding or modifying an endpoint in `ExpenseService.Api/Endpoints/` / `NotificationService.Api/Endpoints/` and its corresponding application slice in `ExpenseService.Application/Features/` / `NotificationService.Application/Features/`.
 
 ## 1. File Structure
 
-Place the full vertical slice in one cohesive file:
-`src/Services/<Service>/<Service>.Application/Features/<Module>/<Action>/<Action>Slice.cs`
+1. **Application Slice**:
+   `src/Services/<Service>/<Service>.Application/Features/<Module>/<Action>/<Action>Slice.cs`
+   Containing in order:
+   - Command/Query `sealed record` implementing `IRequest<Result<TResponse>>` or `IRequest<Result>` (+ Response DTO)
+   - `sealed class <Action>Validator : AbstractValidator<...>` (when input validation applies)
+   - `sealed class <Action>Handler(...) : IRequestHandler<..., Result<TResponse>>`
 
-Containing in order:
-1. Request DTO (if route parameters are combined with body) + Command/Query `sealed record` implementing `IRequest<Result<TResponse>>` or `IRequest<Result>`
-2. `sealed class <Action>Validator : AbstractValidator<...>` (when input validation applies)
-3. `sealed class <Action>Handler(...) : IRequestHandler<..., Result<TResponse>>`
-4. `sealed class <Action>Endpoint : IEndpoint`
+2. **API Endpoint**:
+   `src/Services/<Service>/<Service>.Api/Endpoints/<Module>Endpoints.cs`
+   Containing:
+   - HTTP Request body DTO (if route parameters are combined with body)
+   - `sealed class <Module>Endpoints : IEndpoint` mapping the Minimal API routes to MediatR `ISender` and `result.ToHttpResult(httpContext, ...)`
 
 ## 2. Handler & Endpoint Template
 
