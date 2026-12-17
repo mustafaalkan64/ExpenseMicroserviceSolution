@@ -18,8 +18,6 @@ public sealed class Notification : AggregateRoot
     public string Title { get; private set; } = string.Empty;
     public string Message { get; private set; } = string.Empty;
     public string? EnrichedMetadataJson { get; private set; }
-    public bool IsRead { get; private set; }
-    public DateTime? ReadAt { get; private set; }
     public DateTime? SentAt { get; private set; }
     public string? FailureReason { get; private set; }
 
@@ -51,7 +49,6 @@ public sealed class Notification : AggregateRoot
         Message = message;
         EnrichedMetadataJson = enrichedMetadataJson;
         Status = NotificationStatus.Pending;
-        IsRead = false;
     }
 
     public static Notification Create(
@@ -108,18 +105,6 @@ public sealed class Notification : AggregateRoot
     {
         Status = NotificationStatus.Failed;
         FailureReason = reason;
-    }
-
-    public Result MarkAsRead(Guid actingUserId, IReadOnlyCollection<string> actingRoles, DateTime readAtUtc)
-    {
-        var access = EnsureCanAccess(actingUserId, actingRoles);
-        if (access.IsFailure)
-            return access;
-
-        if (IsRead) return Result.Success();
-        IsRead = true;
-        ReadAt = readAtUtc;
-        return Result.Success();
     }
 
     public Result EnsureCanAccess(Guid actingUserId, IReadOnlyCollection<string> actingRoles)

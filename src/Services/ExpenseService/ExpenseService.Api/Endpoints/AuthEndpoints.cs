@@ -1,5 +1,6 @@
 using BuildingBlocks.Application.Abstractions;
 using BuildingBlocks.Application.Extensions;
+using ExpenseService.Api.Extensions;
 using ExpenseService.Application.Features.Auth.Login;
 using MediatR;
 
@@ -22,8 +23,10 @@ public sealed class AuthEndpoints : IEndpoint
             })
             .WithName("Login")
             .AllowAnonymous()
+            .RequireRateLimiting(RateLimitingExtensions.LoginPolicyName)
             .Produces<LoginResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized);
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
     }
 }

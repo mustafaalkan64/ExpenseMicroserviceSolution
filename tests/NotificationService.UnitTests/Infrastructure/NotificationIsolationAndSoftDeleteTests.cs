@@ -73,7 +73,7 @@ public sealed class NotificationIsolationAndSoftDeleteTests
     }
 
     [Fact]
-    public async Task NotificationRepository_GetPagedAsync_ShouldFilterByRoleVisibilityAndReadStatus()
+    public async Task NotificationRepository_GetPagedAsync_ShouldFilterByRoleVisibilityAndType()
     {
         var dbName = Guid.NewGuid().ToString();
         var tenantId = Guid.NewGuid();
@@ -102,19 +102,19 @@ public sealed class NotificationIsolationAndSoftDeleteTests
 
         // Personel sees only own direct notification, NOT HR role-based notification
         var (personelItems, personelTotal) = await repo.GetPagedAsync(
-            new NotificationQueryFilter(personelId, [StaticRoles.Personel], IsAdmin: false, IsRead: null, Type: null, 1, 10));
+            new NotificationQueryFilter(personelId, [StaticRoles.Personel], IsAdmin: false, Type: null, 1, 10));
         personelTotal.Should().Be(1);
         personelItems.Should().ContainSingle().Which.Id.Should().Be(personelNotification.Id);
 
         // HR sees role-based HR notification
         var (hrItems, hrTotal) = await repo.GetPagedAsync(
-            new NotificationQueryFilter(hrUserId, [StaticRoles.HR], IsAdmin: false, IsRead: false, Type: NotificationType.ExpenseCreated, 1, 10));
+            new NotificationQueryFilter(hrUserId, [StaticRoles.HR], IsAdmin: false, Type: NotificationType.ExpenseCreated, 1, 10));
         hrTotal.Should().Be(1);
         hrItems.Should().ContainSingle().Which.Id.Should().Be(hrNotification.Id);
 
         // Admin sees all tenant notifications
         var (adminItems, adminTotal) = await repo.GetPagedAsync(
-            new NotificationQueryFilter(Guid.NewGuid(), [StaticRoles.Admin], IsAdmin: true, IsRead: null, Type: null, 1, 10));
+            new NotificationQueryFilter(Guid.NewGuid(), [StaticRoles.Admin], IsAdmin: true, Type: null, 1, 10));
         adminTotal.Should().Be(2);
         adminItems.Should().HaveCount(2);
     }

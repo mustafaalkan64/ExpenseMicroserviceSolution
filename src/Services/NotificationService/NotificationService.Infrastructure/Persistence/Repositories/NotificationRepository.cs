@@ -26,9 +26,6 @@ public sealed class NotificationRepository(NotificationDbContext dbContext)
                 (n.RecipientUserId == null && n.RecipientRole != null && roles.Contains(n.RecipientRole)));
         }
 
-        if (filter.IsRead.HasValue)
-            query = query.Where(n => n.IsRead == filter.IsRead.Value);
-
         if (filter.Type.HasValue)
             query = query.Where(n => n.Type == filter.Type.Value);
 

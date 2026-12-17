@@ -18,7 +18,7 @@ Use this skill when authoring or expanding unit tests across `ExpenseService.Uni
   - `tests/ExpenseService.UnitTests/Domain/` — Result pattern, Value Objects, Aggregate invariants, state transitions, domain events.
   - `tests/ExpenseService.UnitTests/Application/` — CQRS Command/Query handlers, FluentValidation validators, authorization scoping.
   - `tests/ExpenseService.UnitTests/Infrastructure/` — `BaseDbContext` global query filters, fail-closed multi-tenancy, `AuditAndSoftDeleteInterceptor`, `OutboxDomainEventsInterceptor`, `ConfigurableCurrencyConverter`, `Pbkdf2PasswordHasher`.
-  - `tests/NotificationService.UnitTests/Application/` — Event consumer handlers (enrichment, fallback, idempotency, failure status), Notifications CRUD/read handlers & validators.
+  - `tests/NotificationService.UnitTests/Application/` — Event consumer handlers (enrichment, fallback, idempotency, failure status), Notifications query/delete handlers & validators.
   - `tests/NotificationService.UnitTests/Infrastructure/` — Notification tenant isolation, fail-closed filter, soft delete, role-based visibility queries, `ConsumerRetryPolicy` 3-attempt DLQ rules.
   - `tests/ExpenseService.IntegrationTests/` — Full ASP.NET Core HTTP pipeline tests using `ExpenseServiceWebApplicationFactory` (`TestAuthHandler`, EF Core InMemory with real `AuditAndSoftDeleteInterceptor` & `OutboxDomainEventsInterceptor`, `FakeIdentityProviderService`, seeded `ACME`/`BETA` tenants).
   - `tests/NotificationService.IntegrationTests/` — Full ASP.NET Core HTTP pipeline tests using `NotificationServiceWebApplicationFactory` (`NotificationTestAuthHandler`, EF Core InMemory with real `AuditAndSoftDeleteInterceptor`, `FakeExpenseApiClient`).

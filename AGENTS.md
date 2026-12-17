@@ -13,7 +13,7 @@ This file is the primary operational harness for AI coding agents working in `Ex
 | `src/BuildingBlocks/BuildingBlocks.Contracts` | `IIntegrationEvent`, `ExpenseCreated/Approved/RejectedIntegrationEvent`, `InternalExpenseDetailDto`, `RabbitMqConstants` |
 | `src/BuildingBlocks/BuildingBlocks.Infrastructure` | `BaseDbContext` (fail-closed `TenantId` + `!IsDeleted` global filters), `AuditAndSoftDeleteInterceptor`, `OutboxMessage`, `CorrelationIdMiddleware`, `LogContextEnrichmentMiddleware`, `GlobalExceptionMiddleware`, `SerilogExtensions` (Serilog + Seq structured logging), `RabbitMqConnectionProvider`, Keycloak OIDC/RS256 JWT (`KeycloakSettings`, `KeycloakClaimsMapper`) & Swagger OAuth2 setup |
 | `src/Services/ExpenseService/*` | Keycloak-only OAuth2/OIDC login & Admin API user/role management (`KeycloakIdentityProviderService`, no local `users`/`roles`/`user_roles` tables), Expense lifecycle & sequential approval workflow, Outbox interceptor/worker, Internal enrichment endpoint (`:5001`) |
-| `src/Services/NotificationService/*` | RabbitMQ consumer (`ExpenseEventsConsumerService`), Polly HTTP enrichment client (`ExpenseApiClient`), Notification CRUD/read API (`:5002`) |
+| `src/Services/NotificationService/*` | RabbitMQ consumer (`ExpenseEventsConsumerService`), Polly HTTP enrichment client (`ExpenseApiClient`), Notification query/delete API (`:5002`) |
 | `tests/ExpenseService.UnitTests` | xUnit + Moq + FluentAssertions + EF InMemory unit tests for Result pattern, Domain, Handlers, Multi-tenancy, Soft Delete, Outbox |
 | `tests/NotificationService.UnitTests` | xUnit + Moq + FluentAssertions + EF InMemory unit tests for Event Processing, Idempotency, Fallback, Notifications API, Isolation, Soft Delete, RabbitMQ Retry/DLQ policy |
 | `tests/ExpenseService.IntegrationTests` | `WebApplicationFactory<Program>` HTTP integration tests for middleware, auth/policies, users/roles, expense workflows, outbox persistence, multi-tenancy, soft delete, internal endpoint |
@@ -34,7 +34,7 @@ Agents **MUST** enforce every invariant below on every change:
    - Use `repository.SoftDelete(entity, userId, nowUtc)` (and `AuditAndSoftDeleteInterceptor` also converts any accidental `Remove()` to soft delete).
 3. **Result Pattern Over Exceptions (`Result` / `Result<T>`):**
    - All CQRS commands/queries MUST return `Result` or `Result<T>` (from `BuildingBlocks.Domain.Results`).
-   - Domain state transitions (`UpdateDraft`, `Submit`, `Approve`, `Reject`, `EnsureCanSoftDelete`, `ReplaceRoles`, `MarkAsRead`) return `Result`; Value Objects expose `TryCreate(...) : Result<T>` (keep `Create(...)` only for EF Core value converters and seed data).
+   - Domain state transitions (`UpdateDraft`, `Submit`, `Approve`, `Reject`, `EnsureCanSoftDelete`, `EnsureCanAccess`) return `Result`; Value Objects expose `TryCreate(...) : Result<T>` (keep `Create(...)` only for EF Core value converters and seed data).
    - Minimal API endpoints MUST convert results via `result.ToHttpResult(httpContext, ...)`.
    - Do NOT throw business exceptions (`NotFoundException`, `ForbiddenException`, `ConflictException`, `DomainException`) from handlers for expected error flows; return `Error.NotFound / Forbidden / Unauthorized / Conflict / Failure / Validation`.
 4. **Transactional Outbox for Cross-Service Events (`TB-1`, `TR-7`):**

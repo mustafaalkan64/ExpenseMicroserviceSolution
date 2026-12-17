@@ -40,7 +40,7 @@ public sealed class ExpenseEndpoints : IEndpoint
                 return result.ToHttpResult(httpContext, expense => Results.Created($"/api/expenses/{expense.Id}", expense));
             })
             .WithName("CreateExpense")
-            .RequireAuthorization(AuthorizationPolicies.PersonelOrAdmin)
+            .RequireAuthorization(AuthorizationPolicies.PersonelOnly)
             .Produces<ExpenseResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden);
@@ -103,7 +103,8 @@ public sealed class ExpenseEndpoints : IEndpoint
             .Produces<ExpenseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapPost("/{id:guid}/submit", async (
                 Guid id,
@@ -119,7 +120,8 @@ public sealed class ExpenseEndpoints : IEndpoint
             .Produces<ExpenseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapPost("/{id:guid}/approve", async (
                 Guid id,
@@ -135,7 +137,8 @@ public sealed class ExpenseEndpoints : IEndpoint
             .Produces<ExpenseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapPost("/{id:guid}/reject", async (
                 Guid id,
@@ -152,7 +155,8 @@ public sealed class ExpenseEndpoints : IEndpoint
             .Produces<ExpenseResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapDelete("/{id:guid}", async (
                 Guid id,
@@ -168,6 +172,7 @@ public sealed class ExpenseEndpoints : IEndpoint
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
     }
 }

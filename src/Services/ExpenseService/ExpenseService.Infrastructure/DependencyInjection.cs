@@ -27,7 +27,7 @@ public static class DependencyInjection
         services.AddScoped<OutboxDomainEventsInterceptor>();
 
         var connectionString = configuration.GetConnectionString("ExpenseDb")
-                               ?? "Host=localhost;Port=5432;Database=expense_db;Username=postgres;Password=postgres";
+                               ?? "Host=localhost;Port=5435;Database=expense_db;Username=postgres;Password=postgres";
 
         services.AddDbContext<ExpenseDbContext>((sp, options) =>
         {
@@ -99,9 +99,19 @@ public sealed class ExpenseDbContextDesignTimeFactory : IDesignTimeDbContextFact
 {
     public ExpenseDbContext CreateDbContext(string[] args)
     {
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(Directory.GetCurrentDirectory())
+            .AddJsonFile("appsettings.json", optional: true)
+            .AddJsonFile("appsettings.Development.json", optional: true)
+            .AddEnvironmentVariables()
+            .Build();
+
+        var connectionString = configuration.GetConnectionString("ExpenseDb")
+                               ?? "Host=localhost;Port=5435;Database=expense_db;Username=postgres;Password=postgres";
+
         var optionsBuilder = new DbContextOptionsBuilder<ExpenseDbContext>();
         optionsBuilder.UseNpgsql(
-            "Host=localhost;Port=5432;Database=expense_db;Username=postgres;Password=postgres",
+            connectionString,
             b => b.MigrationsAssembly(typeof(ExpenseDbContext).Assembly.FullName));
 
         return new ExpenseDbContext(optionsBuilder.Options, new DesignTimeTenantContext());

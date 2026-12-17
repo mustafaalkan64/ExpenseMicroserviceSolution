@@ -14,7 +14,7 @@ public static class ResultExtensions
     {
         if (result.IsSuccess)
         {
-            return onSuccess is not null ? onSuccess() : Microsoft.AspNetCore.Http.Results.NoContent();
+            return onSuccess is not null ? onSuccess() : Results.NoContent();
         }
 
         return ToProblemResult(result.Error, httpContext);
@@ -27,7 +27,7 @@ public static class ResultExtensions
     {
         if (result.IsSuccess)
         {
-            return onSuccess is not null ? onSuccess(result.Value) : Microsoft.AspNetCore.Http.Results.Ok(result.Value);
+            return onSuccess is not null ? onSuccess(result.Value) : Results.Ok(result.Value);
         }
 
         return ToProblemResult(result.Error, httpContext);

@@ -33,7 +33,7 @@ Use this skill to preserve Clean Architecture, DDD richness, fail-closed Multi-T
   - Always expose `public static Result<TVo> TryCreate(...)` for application/domain code.
   - Keep `public static TVo Create(...)` delegating to `TryCreate` (throwing `DomainException` on failure) strictly for EF Core `HasConversion` lambdas and seed data.
 - **Aggregate Methods**:
-  - State transitions (`UpdateDraft`, `Submit`, `Approve`, `Reject`, `EnsureCanSoftDelete`, `ReplaceRoles`, `MarkAsRead`) return `Result` (or `Result<T>`).
+  - State transitions (`UpdateDraft`, `Submit`, `Approve`, `Reject`, `EnsureCanSoftDelete`, `EnsureCanAccess`) return `Result` (or `Result<T>`).
   - Return specific `Error` factories matching HTTP semantics:
     - `Error.Failure(code, message)` -> `400 Bad Request` (Domain Rule Violation)
     - `Error.Validation(message, errors)` -> `400 Bad Request` (Validation Error)

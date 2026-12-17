@@ -22,7 +22,7 @@ public static class DependencyInjection
         IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("NotificationDb")
-                               ?? "Host=localhost;Port=5432;Database=notification_db;Username=postgres;Password=postgres";
+                               ?? "Host=localhost;Port=5435;Database=notification_db;Username=postgres;Password=postgres";
 
         services.AddDbContext<NotificationDbContext>((sp, options) =>
         {
@@ -60,9 +60,19 @@ public sealed class NotificationDbContextDesignTimeFactory : IDesignTimeDbContex
 {
     public NotificationDbContext CreateDbContext(string[] args)
     {
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(Directory.GetCurrentDirectory())
+            .AddJsonFile("appsettings.json", optional: true)
+            .AddJsonFile("appsettings.Development.json", optional: true)
+            .AddEnvironmentVariables()
+            .Build();
+
+        var connectionString = configuration.GetConnectionString("NotificationDb")
+                               ?? "Host=localhost;Port=5435;Database=notification_db;Username=postgres;Password=postgres";
+
         var optionsBuilder = new DbContextOptionsBuilder<NotificationDbContext>();
         optionsBuilder.UseNpgsql(
-            "Host=localhost;Port=5432;Database=notification_db;Username=postgres;Password=postgres",
+            connectionString,
             b => b.MigrationsAssembly(typeof(NotificationDbContext).Assembly.FullName));
 
         return new NotificationDbContext(optionsBuilder.Options, new DesignTimeTenantContext());

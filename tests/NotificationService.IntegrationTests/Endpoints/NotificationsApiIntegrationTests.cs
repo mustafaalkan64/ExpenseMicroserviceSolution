@@ -77,18 +77,16 @@ public sealed class NotificationsApiIntegrationTests
         hrList!.TotalCount.Should().Be(1);
         var hrNotifId = hrList.Items[0].Id;
 
-        // Personel cannot mark HR's role-broadcast notification as read
-        (await personelClient.PatchAsync($"/api/notifications/{hrNotifId}/read", null))
+        // Personel cannot delete HR's role-broadcast notification
+        (await personelClient.DeleteAsync($"/api/notifications/{hrNotifId}"))
             .StatusCode.Should().Be(HttpStatusCode.Forbidden);
-
-        // HR can mark HR's role-broadcast notification as read
-        var hrRead = await hrClient.PatchAsync($"/api/notifications/{hrNotifId}/read", null);
-        hrRead.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await hrRead.Content.ReadFromJsonAsync<NotificationResponse>(JsonOptions))!.IsRead.Should().BeTrue();
 
         // Admin in same tenant can soft-delete any notification
         (await adminClient.DeleteAsync($"/api/notifications/{hrNotifId}"))
             .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var afterAdminDelete = await hrClient.GetFromJsonAsync<PagedResult<NotificationResponse>>("/api/notifications", JsonOptions);
+        afterAdminDelete!.TotalCount.Should().Be(0);
     }
 
     [Fact]
@@ -184,26 +182,15 @@ public sealed class NotificationsApiIntegrationTests
         otherNotifs!.TotalCount.Should().Be(0);
         betaNotifs!.TotalCount.Should().Be(0);
 
-        // 3. PATCH /api/notifications/{id}/read
+        // 3. Filter by type & DELETE /api/notifications/{id} (Soft Delete + Isolation)
         var personelNotifId = pNotifs.Items[0].Id;
-        (await otherPersonelClient.PatchAsync($"/api/notifications/{personelNotifId}/read", null))
-            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await betaAdminClient.PatchAsync($"/api/notifications/{personelNotifId}/read", null))
-            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var approvedOnly = await personelClient.GetFromJsonAsync<PagedResult<NotificationResponse>>("/api/notifications?type=ExpenseApproved", JsonOptions);
+        approvedOnly!.TotalCount.Should().Be(1);
 
-        var readRes = await personelClient.PatchAsync($"/api/notifications/{personelNotifId}/read", null);
-        readRes.StatusCode.Should().Be(HttpStatusCode.OK);
-        var readDto = await readRes.Content.ReadFromJsonAsync<NotificationResponse>(JsonOptions);
-        readDto!.IsRead.Should().BeTrue();
-        readDto.ReadAt.Should().NotBeNull();
-
-        // Filter isRead=true
-        var readOnly = await personelClient.GetFromJsonAsync<PagedResult<NotificationResponse>>("/api/notifications?isRead=true", JsonOptions);
-        readOnly!.TotalCount.Should().Be(1);
-
-        // 4. DELETE /api/notifications/{id} (Soft Delete)
         (await otherPersonelClient.DeleteAsync($"/api/notifications/{personelNotifId}"))
             .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await betaAdminClient.DeleteAsync($"/api/notifications/{personelNotifId}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         var delRes = await personelClient.DeleteAsync($"/api/notifications/{personelNotifId}");
         delRes.StatusCode.Should().Be(HttpStatusCode.NoContent);

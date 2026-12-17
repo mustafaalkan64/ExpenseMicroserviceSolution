@@ -8,7 +8,6 @@ public sealed record NotificationQueryFilter(
     Guid? UserId,
     IReadOnlyCollection<string> Roles,
     bool IsAdmin,
-    bool? IsRead,
     NotificationType? Type,
     int PageNumber,
     int PageSize);

@@ -5,7 +5,7 @@
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 ![RabbitMQ 3.13](https://img.shields.io/badge/RabbitMQ-3.13%20Topic%20%2B%20DLQ-FF6600?style=flat-square&logo=rabbitmq&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-127%20Passing-2EA44F?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-131%20Passing-2EA44F?style=flat-square)
 ![Serilog + Seq](https://img.shields.io/badge/Logging-Serilog%20%2B%20Seq-00A8E8?style=flat-square)
 
 Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Design (DDD)**, **CQRS (MediatR)**, **Vertical Slice Architecture (VSA)**, **Result Pattern** ve **Transactional Outbox Pattern** prensipleriyle **.NET 10** üzerinde geliştirilmiş mikroservis tabanlı kurumsal harcama ve asenkron bildirim platformu.
@@ -25,7 +25,7 @@ Multi-Tenant SaaS modelinde, **Clean (Onion) Architecture**, **Domain-Driven Des
 | **Onay İş Akışı (`BR-4`)** | `<= 5.000 TRY` tek adım (`HR`), `> 5.000 TRY` sıralı iki adım (`HR -> Admin`), döviz çevrimi (`TRY`, `USD`, `EUR`), zorunlu red nedeni |
 | **Mesajlaşma & Dayanıklılık (`TR-7`, `TB-1`)** | Transactional Outbox Pattern + RabbitMQ Topic Exchange + **Exponential Backoff** (`2 sn -> 4 sn`, 3 deneme) + DLX/DLQ + Idempotent Consumer + Polly HTTP Enrichment |
 | **Hata & İzlenebilirlik (`TB-6`)** | Exception yerine **Result Pattern** (`RFC 7807 ProblemDetails`), **Serilog + Seq** merkezi structured logging, uçtan uca `X-Correlation-Id`, Soft Delete + Audit Trail (`TR-3`) |
-| **Test Kapsamı (`TB-3`)** | **127 otomatik test** (`110` Unit + `17` `WebApplicationFactory<Program>` HTTP Integration) — dış bağımlılık olmadan izole çalışır |
+| **Test Kapsamı (`TB-3`)** | **131 otomatik test** (`113` Unit + `18` `WebApplicationFactory<Program>` HTTP Integration) — dış bağımlılık olmadan izole çalışır |
 
 ---
 
@@ -198,7 +198,7 @@ flowchart TB
 | Onaylama / Reddetme — `PendingHr` Aşaması | Hayır (403) | **Evet** | Hayır (403) | `HrOrAdmin` + Domain aşama kuralı |
 | Onaylama / Reddetme — `PendingAdmin` (`>5.000 TRY`) | **Evet** | Hayır (403) | Hayır (403) | `HrOrAdmin` + Domain aşama kuralı |
 | Harcama Silme (`DELETE /api/expenses/{id}`) | Her Kayıt | Hayır (403) | Kendi `Draft` | `PersonelOrAdmin` + Soft Delete |
-| Bildirimleri Görme / Okuma / Silme | Tüm Tenant | `HR` Bildirimleri | Kendi Bildirimleri | `EnsureCanAccess` (başka personele `403`) |
+| Bildirimleri Görme / Silme | Tüm Tenant | `HR` Bildirimleri | Kendi Bildirimleri | `EnsureCanAccess` (başka personele `403`) |
 
 ---
 
@@ -260,9 +260,9 @@ ExpenseMicroserviceSolution/
 │           ├── NotificationService.Infrastructure/ # NotificationDbContext, Migrations, RabbitMQ Exponential Retry/DLQ, ExpenseApiClient
 │           └── NotificationService.Api/            # Program.cs, Endpoints/NotificationEndpoints.cs, Swagger, Dockerfile
 └── tests/
-    ├── ExpenseService.UnitTests/             # 83 birim testi (Domain, Result, Handlers, Multi-Tenancy, Soft Delete, Outbox, OIDC, Logging)
+    ├── ExpenseService.UnitTests/             # 86 birim testi (Domain, Result, Handlers, Multi-Tenancy, Soft Delete, Concurrency, Outbox, OIDC, Logging)
     ├── NotificationService.UnitTests/        # 27 birim testi (Event Handlers, Idempotency, Fallback, Exponential Retry/DLQ, Isolation)
-    ├── ExpenseService.IntegrationTests/      # 13 HTTP entegrasyon testi (WebApplicationFactory<Program>)
+    ├── ExpenseService.IntegrationTests/      # 14 HTTP entegrasyon testi (WebApplicationFactory<Program>)
     └── NotificationService.IntegrationTests/ # 4 HTTP entegrasyon testi (WebApplicationFactory<Program>)
 ```
 
@@ -296,7 +296,8 @@ flowchart LR
 | `ErrorType.Unauthorized` | `401` | `Unauthorized` | Eksik/geçersiz JWT veya hatalı login bilgisi |
 | `ErrorType.Forbidden` | `403` | `Forbidden` | Rol veya sahiplik yetkisi yetersiz |
 | `ErrorType.NotFound` | `404` | `Not Found` | Kayıt yok, soft-deleted veya farklı tenant'ta |
-| `ErrorType.Conflict` | `409` | `Conflict` | Aynı tenant içinde çakışan e-posta |
+| `ErrorType.Conflict` / `DbUpdateConcurrencyException` | `409` | `Conflict` | Aynı tenant içinde çakışan e-posta veya eşzamanlı güncelleme çakışması (`xmin` optimistic concurrency) |
+| Login Rate Limit (`SlidingWindow`) | `429` | `Too Many Requests` | `POST /api/auth/login` IP başına limit aşımı (`Retry-After` + `rate_limit_exceeded`) |
 
 ---
 
@@ -534,7 +535,6 @@ erDiagram
         varchar Title
         varchar Message
         text EnrichedMetadataJson
-        boolean IsRead
         boolean IsDeleted
     }
 ```
@@ -544,9 +544,9 @@ erDiagram
 | Veritabanı | Tablo | Önemli İndeksler ve Kurallar |
 | --- | --- | --- |
 | **`expense_db`** | `tenants` | `UNIQUE (Code) WHERE "IsDeleted" = false` |
-| **`expense_db`** | `expense_requests` | `INDEX (TenantId, Status, Category, CreatedAt)`, `INDEX (TenantId, RequestedByUserId)`, `RequestedByFullName/Email` snapshot kolonları |
+| **`expense_db`** | `expense_requests` | `INDEX (TenantId, Status, Category, CreatedAt)`, `INDEX (TenantId, RequestedByUserId)`, `xmin` optimistic concurrency token, `RequestedByFullName/Email` snapshot kolonları |
 | **`expense_db`** | `outbox_messages` | `INDEX (ProcessedOnUtc, OccurredOnUtc)` (FIFO polling) |
-| **`notification_db`** | `notifications` | `UNIQUE (TenantId, SourceEventId) WHERE "IsDeleted" = false` (Idempotency), `INDEX (TenantId, RecipientUserId, IsRead, CreatedAt)`, `INDEX (TenantId, RecipientRole, CreatedAt)` |
+| **`notification_db`** | `notifications` | `UNIQUE (TenantId, SourceEventId) WHERE "IsDeleted" = false` (Idempotency), `INDEX (TenantId, RecipientUserId, CreatedAt)`, `INDEX (TenantId, RecipientRole, CreatedAt)` |
 
 > [!IMPORTANT]
 > Kullanıcı ve rol tabloları `20261210114956_RemoveLocalUsersAndRoles` migration'ı ile veritabanından kaldırılmıştır; kimlik verisinin tek kaynağı **Keycloak `izometri` realm'ı**dır.
@@ -585,9 +585,8 @@ erDiagram
 | # | Metot | Route | Yetki Politikası | Açıklama |
 | :-: | :---: | --- | --- | --- |
 | 16 | `GET` | `/health` | Anonymous | Servis sağlık durumu |
-| 17 | `GET` | `/api/notifications` | `AuthenticatedUser` | Erişilebilir bildirimleri `isRead`, `type` filtreleriyle sayfalı listeler |
-| 18 | `PATCH` | `/api/notifications/{id}/read` | `AuthenticatedUser` | Bildirimi idempotent olarak okundu işaretler (`EnsureCanAccess`) |
-| 19 | `DELETE` | `/api/notifications/{id}` | `AuthenticatedUser` | Bildirimi soft-delete eder (`EnsureCanAccess`) |
+| 17 | `GET` | `/api/notifications` | `AuthenticatedUser` | Erişilebilir bildirimleri `type` filtresiyle sayfalı listeler |
+| 18 | `DELETE` | `/api/notifications/{id}` | `AuthenticatedUser` | Bildirimi soft-delete eder (`EnsureCanAccess`) |
 
 <details>
 <summary><strong>Örnek Uçtan Uca İstek / Yanıt Gövdeleri (Genişletmek için tıklayın)</strong></summary>
@@ -659,7 +658,7 @@ erDiagram
 | **TR-6 / TR-8 / TR-9** | Repo, UoW, Validation, EF Core | `IGenericRepository<T>`, `EfUnitOfWork`, Result-aware `ValidationBehavior`, EF Core 10 + Npgsql Code-First Migrations |
 | **TR-10 / TB-2** | Keycloak OAuth 2.0 / OIDC | Keycloak 26 RS256 JWKS, standart `sub` + `realm_access.roles`, Swagger OAuth2 PKCE, Polly v8 korumalı Keycloak Admin API |
 | **TB-1** | Transactional Outbox | `OutboxDomainEventsInterceptor` (atomik kayıt) + `OutboxProcessorService` (polling + retry) |
-| **TB-3 / TB-4 / TB-5 / TB-6** | Test, Docker, Swagger, Logging | **127** Unit + Integration testi, Docker Compose (+ Seq), Swagger OAuth2/JWT, **Serilog + Seq** merkezi structured logging & uçtan uca `X-Correlation-Id` |
+| **TB-3 / TB-4 / TB-5 / TB-6** | Test, Docker, Swagger, Logging | **131** Unit + Integration testi, Docker Compose (+ Seq), Swagger JWT, Login Rate Limiting, **Serilog + Seq** merkezi structured logging & uçtan uca `X-Correlation-Id` |
 
 ---
 
@@ -688,15 +687,16 @@ erDiagram
 | `RabbitMq:*` | `HostName`, `Port`, `UserName`, `Password`, `VirtualHost`, `ConsumerMaxRetryAttempts` (`3`), `ConsumerBaseRetryDelayMs` (`2000`), `ConsumerMaxRetryDelayMs` (`60000`) |
 | `Seq:ServerUrl` | Lokal: `http://localhost:5341` / Docker: `http://seq:80` |
 | `CurrencyRates:USD` / `EUR` | `35.0` / `38.0` |
+| `RateLimiting:Login:*` | `PermitLimit` (`10`), `WindowSeconds` (`60`), `SegmentsPerWindow` (`6`), `QueueLimit` (`0`) |
 
-### Otomatik Test Paketi (`dotnet test IzometriCase.sln` — 127 Test)
+### Otomatik Test Paketi (`dotnet test IzometriCase.sln` — 131 Test)
 
 | Test Projesi | Tür | Adet | Kapsam |
 | --- | --- | :-: | --- |
-| `tests/ExpenseService.UnitTests` | Unit | **83** | Result Pattern, `ValidationBehavior`, `LoggingBehavior` & `GlobalExceptionMiddleware` structured logging, Value Object sınır değerleri, `<=5.000` / `>5.000 TRY` ve USD/EUR onay akışı, çoklu rol, CQRS handler'lar, fail-closed Multi-Tenancy, Soft Delete, Outbox atomikliği, `KeycloakClaimsMapper` ve idempotent-safe Polly kuralları |
-| `tests/NotificationService.UnitTests` | Unit | **27** | Event handler'ları, Exponential Backoff (`2 sn -> 4 sn -> ... -> 60 sn cap`) `ConsumerRetryPolicy`, HTTP zenginleştirme & fallback, `SourceEventId` idempotency, okundu işaretleme, rol/tenant izolasyonu ve soft delete |
-| `tests/ExpenseService.IntegrationTests` | Integration | **13** | `WebApplicationFactory<Program>` ile tam HTTP pipeline: `/health`, `X-Correlation-Id`, bozuk JSON (`400`), validasyon, Keycloak-only `/api/auth/login` & `/api/users` CRUD, `PersonelOrAdmin` (`HR -> 403`), onay/red + Outbox, multi-tenant izolasyon, internal API Key |
-| `tests/NotificationService.IntegrationTests` | Integration | **4** | `WebApplicationFactory<Program>` ile `/health`, `401`, pagination validasyon (`400`), event işleme + idempotency + fallback, HR/Personel/Admin erişim kuralları (`403`/`404`), `PATCH /read`, soft delete |
+| `tests/ExpenseService.UnitTests` | Unit | **86** | Result Pattern, `ValidationBehavior`, `LoggingBehavior` & `GlobalExceptionMiddleware` (`409` concurrency dahil) structured logging, Value Object sınır değerleri, `<=5.000` / `>5.000 TRY` ve USD/EUR onay akışı, çoklu rol, CQRS handler'lar, fail-closed Multi-Tenancy, Soft Delete, `xmin` optimistic concurrency, Outbox atomikliği, `KeycloakClaimsMapper` ve idempotent-safe Polly kuralları |
+| `tests/NotificationService.UnitTests` | Unit | **27** | Event handler'ları, Exponential Backoff (`2 sn -> 4 sn -> ... -> 60 sn cap`) `ConsumerRetryPolicy`, HTTP zenginleştirme & fallback, `SourceEventId` idempotency, rol/tenant izolasyonu ve soft delete |
+| `tests/ExpenseService.IntegrationTests` | Integration | **14** | `WebApplicationFactory<Program>` ile tam HTTP pipeline: `/health`, `X-Correlation-Id`, bozuk JSON (`400`), validasyon, Keycloak-only `/api/auth/login` + Sliding Window Rate Limit (`429`) & `/api/users` CRUD, `PersonelOrAdmin` (`HR -> 403`), onay/red + Outbox, multi-tenant izolasyon, internal API Key |
+| `tests/NotificationService.IntegrationTests` | Integration | **4** | `WebApplicationFactory<Program>` ile `/health`, `401`, pagination validasyon (`400`), event işleme + idempotency + fallback, HR/Personel/Admin erişim kuralları (`403`/`404`), `type` filtresi, soft delete |
 
 ### AI Agent Harness & Skills
 - [AGENTS.md](AGENTS.md): Proje haritası, mimari değişmezler (Multi-Tenancy, Soft Delete, Result Pattern, Outbox, Onion sınırları) ve doğrulama komutları.

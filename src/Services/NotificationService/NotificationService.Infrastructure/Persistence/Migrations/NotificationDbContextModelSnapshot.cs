@@ -58,16 +58,10 @@ namespace NotificationService.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<bool>("IsRead")
-                        .HasColumnType("boolean");
-
                     b.Property<string>("Message")
                         .IsRequired()
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
-
-                    b.Property<DateTime?>("ReadAt")
-                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("RecipientEmail")
                         .HasMaxLength(256)
@@ -118,7 +112,7 @@ namespace NotificationService.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TenantId", "RecipientRole", "CreatedAt");
 
-                    b.HasIndex("TenantId", "RecipientUserId", "IsRead", "CreatedAt");
+                    b.HasIndex("TenantId", "RecipientUserId", "CreatedAt");
 
                     b.ToTable("notifications", (string)null);
                 });

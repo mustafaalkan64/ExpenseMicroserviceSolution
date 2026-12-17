@@ -3,6 +3,7 @@ using BuildingBlocks.Application.Extensions;
 using BuildingBlocks.Infrastructure.Logging;
 using BuildingBlocks.Infrastructure.Middleware;
 using BuildingBlocks.Infrastructure.Security;
+using ExpenseService.Api.Extensions;
 using ExpenseService.Application;
 using ExpenseService.Infrastructure;
 using ExpenseService.Infrastructure.Persistence;
@@ -30,6 +31,7 @@ builder.Services.AddSwaggerWithJwt(
 
 builder.Services.AddExpenseApplication();
 builder.Services.AddExpenseInfrastructure(builder.Configuration);
+builder.Services.AddLoginRateLimiting(builder.Configuration);
 builder.Services.AddEndpointsFromAssembly(typeof(Program).Assembly);
 
 var app = builder.Build();
@@ -48,6 +50,7 @@ app.UseSwaggerUI(options =>
 app.UseAuthentication();
 app.UseMiddleware<LogContextEnrichmentMiddleware>();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapGet("/health", () => Results.Ok(new { service = "ExpenseService", status = "Healthy", utcNow = DateTime.UtcNow }))
     .WithTags("Health")

@@ -43,7 +43,7 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
             .IsUnique()
             .HasFilter("\"IsDeleted\" = false");
 
-        builder.HasIndex(x => new { x.TenantId, x.RecipientUserId, x.IsRead, x.CreatedAt });
+        builder.HasIndex(x => new { x.TenantId, x.RecipientUserId, x.CreatedAt });
         builder.HasIndex(x => new { x.TenantId, x.RecipientRole, x.CreatedAt });
     }
 }

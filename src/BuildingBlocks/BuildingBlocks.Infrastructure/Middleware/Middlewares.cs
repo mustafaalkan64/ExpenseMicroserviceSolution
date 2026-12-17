@@ -5,6 +5,7 @@ using BuildingBlocks.Domain.Exceptions;
 using FluentValidation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Serilog.Context;
 
@@ -128,6 +129,12 @@ public sealed class GlobalExceptionMiddleware(RequestDelegate next, ILogger<Glob
                 StatusCodes.Status409Conflict,
                 "Conflict",
                 conflictEx.Message,
+                null
+            ),
+            DbUpdateConcurrencyException => (
+                StatusCodes.Status409Conflict,
+                "Conflict",
+                "Kayıt başka bir işlem tarafından güncellendi. Lütfen güncel veriyi alıp tekrar deneyiniz.",
                 null
             ),
             DomainException domainEx => (

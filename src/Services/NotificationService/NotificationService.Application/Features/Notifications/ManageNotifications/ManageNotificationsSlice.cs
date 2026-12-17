@@ -24,8 +24,6 @@ public sealed record NotificationResponse(
     string Status,
     string Title,
     string Message,
-    bool IsRead,
-    DateTime? ReadAt,
     DateTime? SentAt,
     DateTime CreatedAt)
 {
@@ -41,15 +39,12 @@ public sealed record NotificationResponse(
         n.Status.ToString(),
         n.Title,
         n.Message,
-        n.IsRead,
-        n.ReadAt,
         n.SentAt,
         n.CreatedAt);
 }
 
 // 1. Get Notifications Query
 public sealed record GetNotificationsQuery(
-    bool? IsRead = null,
     NotificationType? Type = null,
     int PageNumber = PaginationDefaults.DefaultPageNumber,
     int PageSize = PaginationDefaults.DefaultPageSize) : IRequest<Result<PagedResult<NotificationResponse>>>;
@@ -69,7 +64,6 @@ public sealed class GetNotificationsQueryHandler(
     ILogger<GetNotificationsQueryHandler> logger)
     : IRequestHandler<GetNotificationsQuery, Result<PagedResult<NotificationResponse>>>
 {
-
     public async Task<Result<PagedResult<NotificationResponse>>> Handle(
         GetNotificationsQuery request,
         CancellationToken cancellationToken)
@@ -83,7 +77,6 @@ public sealed class GetNotificationsQueryHandler(
             UserId: userId,
             Roles: currentUserService.Roles,
             IsAdmin: isAdmin,
-            IsRead: request.IsRead,
             Type: request.Type,
             PageNumber: request.PageNumber,
             PageSize: request.PageSize);
@@ -92,52 +85,14 @@ public sealed class GetNotificationsQueryHandler(
         var mapped = items.Select(NotificationResponse.FromEntity).ToList();
 
         logger.LogInformation(
-            "Listed notifications for {UserId} | IsAdmin={IsAdmin} IsReadFilter={IsReadFilter} TypeFilter={TypeFilter} PageNumber={PageNumber} PageSize={PageSize} ReturnedCount={ReturnedCount} TotalCount={TotalCount}",
-            userId, isAdmin, request.IsRead, request.Type, request.PageNumber, request.PageSize, mapped.Count, totalCount);
+            "Listed notifications for {UserId} | IsAdmin={IsAdmin} TypeFilter={TypeFilter} PageNumber={PageNumber} PageSize={PageSize} ReturnedCount={ReturnedCount} TotalCount={TotalCount}",
+            userId, isAdmin, request.Type, request.PageNumber, request.PageSize, mapped.Count, totalCount);
 
         return new PagedResult<NotificationResponse>(mapped, request.PageNumber, request.PageSize, totalCount);
     }
 }
 
-// 2. Mark Notification as Read Command
-public sealed record MarkNotificationReadCommand(Guid NotificationId) : IRequest<Result<NotificationResponse>>;
-
-public sealed class MarkNotificationReadCommandHandler(
-    ICurrentUserService currentUserService,
-    IDateTimeProvider dateTimeProvider,
-    INotificationRepository notificationRepository,
-    IUnitOfWork unitOfWork,
-    ILogger<MarkNotificationReadCommandHandler> logger)
-    : IRequestHandler<MarkNotificationReadCommand, Result<NotificationResponse>>
-{
-
-    public async Task<Result<NotificationResponse>> Handle(
-        MarkNotificationReadCommand request,
-        CancellationToken cancellationToken)
-    {
-        if (currentUserService.UserId is not { } userId || userId == Guid.Empty)
-            return Error.Unauthorized();
-
-        var notification = await notificationRepository.GetByIdAsync(request.NotificationId, cancellationToken);
-        if (notification is null)
-            return Error.NotFound("Notification", request.NotificationId);
-
-        var readResult = notification.MarkAsRead(userId, currentUserService.Roles, dateTimeProvider.UtcNow);
-        if (readResult.IsFailure)
-            return readResult.Error;
-
-        notificationRepository.Update(notification);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        logger.LogInformation(
-            "Notification {NotificationId} marked as read by {UserId} | Type={NotificationType}",
-            notification.Id, userId, notification.Type);
-
-        return NotificationResponse.FromEntity(notification);
-    }
-}
-
-// 3. Soft Delete Notification Command
+// 2. Soft Delete Notification Command
 public sealed record DeleteNotificationCommand(Guid NotificationId) : IRequest<Result>;
 
 public sealed class DeleteNotificationCommandHandler(
@@ -148,7 +103,6 @@ public sealed class DeleteNotificationCommandHandler(
     ILogger<DeleteNotificationCommandHandler> logger)
     : IRequestHandler<DeleteNotificationCommand, Result>
 {
-
     public async Task<Result> Handle(DeleteNotificationCommand request, CancellationToken cancellationToken)
     {
         if (currentUserService.UserId is not { } userId || userId == Guid.Empty)

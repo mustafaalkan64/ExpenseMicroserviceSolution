@@ -19,11 +19,8 @@ public sealed class ManageNotificationsTests
     private static readonly Guid OtherUserId = Guid.NewGuid();
 
     [Fact]
-    public async Task MarkNotificationRead_ByOwner_ShouldMarkReadAndBeIdempotent()
+    public async Task DeleteNotification_ByOwner_ShouldSoftDeleteSuccessfully()
     {
-        var firstReadTime = new DateTime(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
-        var secondReadTime = new DateTime(2026, 12, 10, 11, 0, 0, DateTimeKind.Utc);
-
         var notif = Notification.Create(
             TenantId, Guid.NewGuid(), Guid.NewGuid(), OwnerId, StaticRoles.Personel, "p@acme.com",
             NotificationType.ExpenseApproved, NotificationChannel.Email, "Onay", "Talebiniz onaylandı.");
@@ -33,27 +30,25 @@ public sealed class ManageNotificationsTests
         currentUser.Setup(x => x.Roles).Returns([StaticRoles.Personel]);
 
         var clock = new Mock<IDateTimeProvider>();
-        clock.SetupSequence(x => x.UtcNow).Returns(firstReadTime).Returns(secondReadTime);
+        var now = new DateTime(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        clock.Setup(x => x.UtcNow).Returns(now);
 
         var repo = new Mock<INotificationRepository>();
         repo.Setup(x => x.GetByIdAsync(notif.Id, It.IsAny<CancellationToken>())).ReturnsAsync(notif);
 
         var uow = new Mock<IUnitOfWork>();
-        var handler = new MarkNotificationReadCommandHandler(
-            currentUser.Object, clock.Object, repo.Object, uow.Object, NullLogger<MarkNotificationReadCommandHandler>.Instance);
+        var handler = new DeleteNotificationCommandHandler(
+            currentUser.Object, clock.Object, repo.Object, uow.Object, NullLogger<DeleteNotificationCommandHandler>.Instance);
 
-        var firstResult = await handler.Handle(new MarkNotificationReadCommand(notif.Id), CancellationToken.None);
-        firstResult.IsSuccess.Should().BeTrue();
-        firstResult.Value.IsRead.Should().BeTrue();
-        firstResult.Value.ReadAt.Should().Be(firstReadTime);
+        var result = await handler.Handle(new DeleteNotificationCommand(notif.Id), CancellationToken.None);
 
-        var secondResult = await handler.Handle(new MarkNotificationReadCommand(notif.Id), CancellationToken.None);
-        secondResult.IsSuccess.Should().BeTrue();
-        secondResult.Value.ReadAt.Should().Be(firstReadTime);
+        result.IsSuccess.Should().BeTrue();
+        repo.Verify(x => x.SoftDelete(notif, OwnerId, now), Times.Once);
+        uow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task MarkNotificationRead_ByUnauthorizedPersonel_ShouldReturnForbidden()
+    public async Task DeleteNotification_ByUnauthorizedPersonel_ShouldReturnForbidden()
     {
         var notif = Notification.Create(
             TenantId, Guid.NewGuid(), Guid.NewGuid(), OwnerId, null, "p@acme.com",
@@ -67,10 +62,10 @@ public sealed class ManageNotificationsTests
         repo.Setup(x => x.GetByIdAsync(notif.Id, It.IsAny<CancellationToken>())).ReturnsAsync(notif);
 
         var uow = new Mock<IUnitOfWork>();
-        var handler = new MarkNotificationReadCommandHandler(
-            currentUser.Object, Mock.Of<IDateTimeProvider>(), repo.Object, uow.Object, NullLogger<MarkNotificationReadCommandHandler>.Instance);
+        var handler = new DeleteNotificationCommandHandler(
+            currentUser.Object, Mock.Of<IDateTimeProvider>(), repo.Object, uow.Object, NullLogger<DeleteNotificationCommandHandler>.Instance);
 
-        var result = await handler.Handle(new MarkNotificationReadCommand(notif.Id), CancellationToken.None);
+        var result = await handler.Handle(new DeleteNotificationCommand(notif.Id), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error.Type.Should().Be(ErrorType.Forbidden);
@@ -78,7 +73,7 @@ public sealed class ManageNotificationsTests
     }
 
     [Fact]
-    public async Task MarkNotificationRead_RoleBasedHrNotification_ShouldAllowHrUser()
+    public async Task DeleteNotification_RoleBasedHrNotification_ShouldAllowHrUser()
     {
         var notif = Notification.Create(
             TenantId, Guid.NewGuid(), Guid.NewGuid(), recipientUserId: null, StaticRoles.HR, null,
@@ -89,18 +84,21 @@ public sealed class ManageNotificationsTests
         currentUser.Setup(x => x.Roles).Returns([StaticRoles.HR]);
 
         var clock = new Mock<IDateTimeProvider>();
-        clock.Setup(x => x.UtcNow).Returns(DateTime.UtcNow);
+        var now = DateTime.UtcNow;
+        clock.Setup(x => x.UtcNow).Returns(now);
 
         var repo = new Mock<INotificationRepository>();
         repo.Setup(x => x.GetByIdAsync(notif.Id, It.IsAny<CancellationToken>())).ReturnsAsync(notif);
 
-        var handler = new MarkNotificationReadCommandHandler(
-            currentUser.Object, clock.Object, repo.Object, Mock.Of<IUnitOfWork>(), NullLogger<MarkNotificationReadCommandHandler>.Instance);
+        var uow = new Mock<IUnitOfWork>();
+        var handler = new DeleteNotificationCommandHandler(
+            currentUser.Object, clock.Object, repo.Object, uow.Object, NullLogger<DeleteNotificationCommandHandler>.Instance);
 
-        var result = await handler.Handle(new MarkNotificationReadCommand(notif.Id), CancellationToken.None);
+        var result = await handler.Handle(new DeleteNotificationCommand(notif.Id), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.IsRead.Should().BeTrue();
+        repo.Verify(x => x.SoftDelete(notif, OtherUserId, now), Times.Once);
+        uow.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

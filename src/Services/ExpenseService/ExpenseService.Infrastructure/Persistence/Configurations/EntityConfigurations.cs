@@ -67,6 +67,10 @@ public sealed class ExpenseRequestConfiguration : IEntityTypeConfiguration<Expen
             .HasColumnName("RejectionReason")
             .HasMaxLength(RejectionReason.MaxLength);
 
+        // Optimistic concurrency via PostgreSQL system column 'xmin' (prevents concurrent approve/reject race conditions)
+        builder.Property<uint>("xmin")
+            .IsRowVersion();
+
         builder.HasIndex(x => new { x.TenantId, x.Status, x.Category, x.CreatedAt });
         builder.HasIndex(x => new { x.TenantId, x.RequestedByUserId });
     }

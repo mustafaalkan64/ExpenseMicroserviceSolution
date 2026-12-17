@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using BuildingBlocks.Contracts.Messaging;
 using ExpenseService.Application.Features.Auth.Login;
 using ExpenseService.Application.Features.Users.CreateUser;
 using ExpenseService.Infrastructure.Persistence.Seed;
 using ExpenseService.IntegrationTests.Infrastructure;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 
 namespace ExpenseService.IntegrationTests.Endpoints;
 
@@ -140,5 +142,66 @@ public sealed class AuthAndUsersIntegrationTests
             password = "NewPassword123!"
         });
         disabledLogin.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Login_ExceedingRateLimit_ShouldReturn429ProblemDetailsWithRetryAfterAndNotBlockOtherEndpoints()
+    {
+        await using var baseFactory = new ExpenseServiceWebApplicationFactory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["RateLimiting:Login:PermitLimit"] = "3",
+                    ["RateLimiting:Login:WindowSeconds"] = "60",
+                    ["RateLimiting:Login:SegmentsPerWindow"] = "6",
+                    ["RateLimiting:Login:QueueLimit"] = "0"
+                });
+            });
+        });
+
+        using var client = factory.CreateClient();
+        var invalidPayload = new
+        {
+            tenantCode = "ACME",
+            email = "hr@acme.com",
+            password = "WrongPassword!"
+        };
+
+        // First 3 attempts are within permit limit -> 401 Unauthorized
+        for (var i = 0; i < 3; i++)
+        {
+            var attempt = await client.PostAsJsonAsync("/api/auth/login", invalidPayload);
+            attempt.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+
+        // 4th attempt exceeds login rate limit -> 429 Too Many Requests with RFC 7807 ProblemDetails
+        using var throttledReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+        {
+            Content = JsonContent.Create(invalidPayload)
+        };
+        throttledReq.Headers.Add(RabbitMqConstants.CorrelationIdHeader, "login-rate-limit-429");
+
+        var throttledRes = await client.SendAsync(throttledReq);
+
+        throttledRes.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        throttledRes.Headers.TryGetValues("Retry-After", out var retryAfterValues).Should().BeTrue();
+        int.Parse(retryAfterValues!.Single()).Should().BeGreaterThan(0);
+        throttledRes.Headers.GetValues(RabbitMqConstants.CorrelationIdHeader)
+            .Should().ContainSingle().Which.Should().Be("login-rate-limit-429");
+        throttledRes.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+
+        using var doc = JsonDocument.Parse(await throttledRes.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("status").GetInt32().Should().Be(429);
+        doc.RootElement.GetProperty("title").GetString().Should().Be("Too Many Requests");
+        doc.RootElement.GetProperty("errorCode").GetString().Should().Be("rate_limit_exceeded");
+        doc.RootElement.GetProperty("correlationId").GetString().Should().Be("login-rate-limit-429");
+        doc.RootElement.GetProperty("retryAfterSeconds").GetInt32().Should().BeGreaterThan(0);
+
+        // Non-login endpoints must remain unaffected by login rate limit
+        var healthRes = await client.GetAsync("/health");
+        healthRes.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 }

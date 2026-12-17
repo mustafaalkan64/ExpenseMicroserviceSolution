@@ -12,6 +12,7 @@ using ExpenseService.Infrastructure.Persistence.Interceptors;
 using ExpenseService.Infrastructure.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
 using Moq;
 
@@ -205,5 +206,73 @@ public sealed class MultiTenancyAndSoftDeleteTests
         principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be(userId);
         principal.FindFirstValue(ClaimTypes.Name).Should().Be("Zeynep Arslan");
         principal.FindFirstValue(ClaimTypes.Email).Should().Be("hr.admin@acme.com");
+    }
+
+    [Fact]
+    public void ExpenseRequest_EfModel_ShouldConfigureXminRowVersionConcurrencyToken()
+    {
+        var tenantContext = new TestTenantContext();
+        using var ctx = CreateDbContext(Guid.NewGuid().ToString(), tenantContext, Guid.NewGuid());
+
+        var entityType = ctx.Model.FindEntityType(typeof(ExpenseRequest));
+        entityType.Should().NotBeNull();
+
+        var xminProperty = entityType!.FindProperty("xmin");
+        xminProperty.Should().NotBeNull();
+        xminProperty!.ClrType.Should().Be(typeof(uint));
+        xminProperty.IsConcurrencyToken.Should().BeTrue();
+        xminProperty.ValueGenerated.Should().Be(ValueGenerated.OnAddOrUpdate);
+    }
+
+    [Fact]
+    public async Task ExpenseRequest_ConcurrentApproveWithStaleXmin_ShouldThrowDbUpdateConcurrencyExceptionAndPreserveFirstApproval()
+    {
+        var dbName = Guid.NewGuid().ToString();
+        var tenantId = Guid.NewGuid();
+        var personelId = Guid.NewGuid();
+        var hr1Id = Guid.NewGuid();
+        var hr2Id = Guid.NewGuid();
+
+        var tenantContext = new TestTenantContext();
+        tenantContext.SetTenant(tenantId);
+
+        var expense = ExpenseRequest.Create(
+            tenantId, personelId, ExpenseCategory.Travel, Money.Create(2_000m, Currency.TRY), 2_000m,
+            ExpenseDescription.Create("Eşzamanlı onay yarışı testi için seyahat harcaması."));
+        expense.Submit(personelId, "Mehmet Kaya", "personel@acme.com", DateTime.UtcNow);
+        expense.ClearDomainEvents();
+
+        await using (var seedCtx = CreateDbContext(dbName, tenantContext, personelId))
+        {
+            seedCtx.ExpenseRequests.Add(expense);
+            seedCtx.Entry(expense).Property<uint>("xmin").CurrentValue = 100u;
+            await seedCtx.SaveChangesAsync();
+        }
+
+        // Simulate two HR users reading the same PendingHr record at version xmin=100
+        await using var ctx1 = CreateDbContext(dbName, tenantContext, hr1Id);
+        await using var ctx2 = CreateDbContext(dbName, tenantContext, hr2Id);
+
+        var loadedByHr1 = await ctx1.ExpenseRequests.SingleAsync(e => e.Id == expense.Id);
+        var loadedByHr2 = await ctx2.ExpenseRequests.SingleAsync(e => e.Id == expense.Id);
+
+        // HR-1 approves first and advances row version (PostgreSQL increments xmin automatically)
+        loadedByHr1.Approve(hr1Id, [StaticRoles.HR], loadedByHr1.RequestedByFullName, loadedByHr1.RequestedByEmail, DateTime.UtcNow)
+            .IsSuccess.Should().BeTrue();
+        ctx1.Entry(loadedByHr1).Property<uint>("xmin").CurrentValue = 101u;
+        await ctx1.SaveChangesAsync();
+
+        // HR-2 tries to approve the stale snapshot (original xmin=100 != stored 101)
+        loadedByHr2.Approve(hr2Id, [StaticRoles.HR], loadedByHr2.RequestedByFullName, loadedByHr2.RequestedByEmail, DateTime.UtcNow)
+            .IsSuccess.Should().BeTrue();
+
+        var act = async () => await ctx2.SaveChangesAsync();
+        await act.Should().ThrowAsync<DbUpdateConcurrencyException>();
+
+        // Persisted ExpenseRequest keeps HR-1's approval (PostgreSQL also rolls back the SaveChanges transaction atomically)
+        await using var verifyCtx = CreateDbContext(dbName, tenantContext, hr1Id);
+        var persisted = await verifyCtx.ExpenseRequests.SingleAsync(e => e.Id == expense.Id);
+        persisted.Status.Should().Be(ExpenseStatus.Approved);
+        persisted.HrApprovedBy.Should().Be(hr1Id);
     }
 }
